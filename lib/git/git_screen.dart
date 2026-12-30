@@ -6,6 +6,7 @@ import '../app/theme.dart';
 import '../platform/haptics.dart';
 import '../shared/action_sheet.dart';
 import '../shared/format.dart';
+import '../shared/more_button.dart';
 import '../shared/name_dialog.dart';
 import '../shared/form.dart';
 import 'diff_screen.dart';
@@ -43,7 +44,27 @@ class _GitScreenState extends State<GitScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.embedded) _s.navigation.addListener(_onNavigation);
     _open();
+  }
+
+  @override
+  void dispose() {
+    if (widget.embedded) _s.navigation.removeListener(_onNavigation);
+    super.dispose();
+  }
+
+  late bool _showing = _shown;
+  bool get _shown =>
+      _s.navigation.workspaceTab == WorkspaceTab.changes && _s.navigation.shownProject?.path == widget.folder;
+
+  /// Back on the tab: an agent or a terminal may have changed things.
+  void _onNavigation() {
+    final shown = _shown;
+    if (shown && !_showing) {
+      _load == _Load.ready ? _repo?.refreshSoon() : _open().ignore();
+    }
+    _showing = shown;
   }
 
   Future<void> _open() async {
@@ -160,9 +181,8 @@ class _RepoMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.services;
-    return IconButton(
-      tooltip: 'More',
-      icon: const Icon(AppIcons.moreVert),
+    return MoreButton(
+      tooltip: 'Repository actions',
       onPressed: () => showActionSheet(context, title: shortPath(repo.path), actions: [
         SheetAction(AppIcons.branch, 'Branches', () => showBranchSheet(context, repo)),
         if (repo.remotes?.isNotEmpty ?? false)
@@ -181,11 +201,12 @@ class _RepoMenu extends StatelessWidget {
   }
 }
 
-/// Creates a GitHub repository for [repo] and pushes it.
-Future<void> publishToGitHub(BuildContext context, GitRepo repo) async {
+/// Creates a GitHub repository for [repo] and pushes it. What comes of it
+/// goes to [onOutcome] (the Changes tab's card), else a snackbar.
+Future<void> publishToGitHub(BuildContext context, GitRepo repo, {OutcomeHandler? onOutcome}) async {
   final s = context.services;
   if (!(repo.status?.hasCommits ?? false)) {
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Commit something first, then publish.')));
+    reportOutcome(context, onOutcome, const GitOutcome('Commit something first, then publish.', isError: true));
     return;
   }
   if (!await signInToGitHub(context) || !context.mounted) return;
@@ -200,9 +221,9 @@ Future<void> publishToGitHub(BuildContext context, GitRepo repo) async {
   repo.remotes = null; // re-read: origin was just added
   await repo.refresh();
   messenger.hideCurrentSnackBar();
-  messenger.showSnackBar(SnackBar(
-    content: Text(r.ok ? 'Published to GitHub' : mapGitError(r).message),
-  ));
+  if (!context.mounted) return;
+  reportOutcome(context, onOutcome,
+      r.ok ? const GitOutcome('Published to GitHub') : GitOutcome(mapGitError(r).message, isError: true));
 }
 
 class _PublishDialog extends StatefulWidget {
@@ -255,13 +276,17 @@ class _PublishDialogState extends State<_PublishDialog> {
   }
 }
 
-/// Switch to a branch, or start a new one.
-Future<void> showBranchSheet(BuildContext context, GitRepo repo) async {
+Future<bool> _git(BuildContext context, Future<void> Function() action, GitRepo repo, OutcomeHandler? onOutcome) =>
+    runGit(context, action, repo: repo, onOutcome: onOutcome);
+
+/// Switch to a branch, or start a new one. What comes of it goes to
+/// [onOutcome] (the Changes tab's card), else a snackbar.
+Future<void> showBranchSheet(BuildContext context, GitRepo repo, {OutcomeHandler? onOutcome}) async {
   List<GitBranch> branches;
   try {
     branches = await repo.branches();
   } on GitError catch (e) {
-    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    if (context.mounted) reportOutcome(context, onOutcome, GitOutcome(e.message, isError: true));
     return;
   }
   if (!context.mounted) return;
@@ -273,22 +298,22 @@ Future<void> showBranchSheet(BuildContext context, GitRepo repo) async {
       if (b.remote && !localNames.contains(b.name.substring(b.name.indexOf('/') + 1))) b,
   ];
   await showActionSheet(context, title: 'Branches', actions: [
-    SheetAction(AppIcons.add, 'New branch…', () async {
+    SheetAction(AppIcons.add, 'New branch', () async {
       final name = await showNameDialog(context, title: 'New branch', action: 'Create', hint: 'e.g. fix-login');
       if (name != null && context.mounted) {
-        await runGit(context, () => repo.createBranch(name.replaceAll(' ', '-')), repo: repo);
+        await _git(context, () => repo.createBranch(name.replaceAll(' ', '-')), repo, onOutcome);
       }
     }, accent: true),
     null,
     for (final b in local)
       SheetAction(b.current ? AppIcons.check : AppIcons.branch, b.name, () {
-        if (!b.current) runGit(context, () => repo.switchBranch(b.name), repo: repo);
-      }),
+        if (!b.current) _git(context, () => repo.switchBranch(b.name), repo, onOutcome);
+      }, literal: true),
     if (remoteOnly.isNotEmpty) null,
     for (final b in remoteOnly)
       SheetAction(AppIcons.cloud, b.name, () {
-        runGit(context, () => repo.switchBranch(b.name.substring(b.name.indexOf('/') + 1)), repo: repo);
-      }),
+        _git(context, () => repo.switchBranch(b.name.substring(b.name.indexOf('/') + 1)), repo, onOutcome);
+      }, literal: true),
   ]);
 }
 
@@ -388,7 +413,7 @@ class _RepoViewState extends State<_RepoView> {
   Future<void> _sync() async {
     final s = repo.status;
     if (s == null) return;
-    if (repo.remotes?.isEmpty ?? true) return publishToGitHub(context, repo);
+    if (repo.remotes?.isEmpty ?? true) return publishToGitHub(context, repo, onOutcome: _report);
     if (s.upstream == null) {
       await _run(repo.push, done: 'Branch published');
     } else if (s.behind > 0) {
@@ -423,7 +448,7 @@ class _RepoViewState extends State<_RepoView> {
                 child: repo.busy ? const LinearProgressIndicator(minHeight: 2) : const SizedBox.shrink(),
               ),
             ),
-            _RepoBar(repo: repo, status: s, onSync: _sync),
+            _RepoBar(repo: repo, status: s, onSync: _sync, onBranches: () => showBranchSheet(context, repo, onOutcome: _report)),
             Expanded(
               child: RefreshIndicator(
                 color: c.accent,
@@ -498,11 +523,11 @@ class _RepoViewState extends State<_RepoView> {
 }
 
 class _RepoBar extends StatelessWidget {
-  const _RepoBar({required this.repo, required this.status, required this.onSync});
+  const _RepoBar({required this.repo, required this.status, required this.onSync, required this.onBranches});
 
   final GitRepo repo;
   final GitStatus status;
-  final VoidCallback onSync;
+  final VoidCallback onSync, onBranches;
 
   @override
   Widget build(BuildContext context) {
@@ -529,7 +554,7 @@ class _RepoBar extends StatelessWidget {
                 tooltip: 'Branches',
                 avatar: Icon(AppIcons.branch, size: 16, color: c.accent),
                 label: Text(s.branch ?? 'detached', overflow: TextOverflow.ellipsis, style: codeStyle(c.text)),
-                onPressed: () => showBranchSheet(context, repo),
+                onPressed: onBranches,
               ),
             ),
           ),
@@ -631,6 +656,10 @@ class _ChangeRow extends StatelessWidget {
     final dir = slash < 0 ? null : change.path.substring(0, slash);
     return InkWell(
       onTap: onTap,
+      onLongPress: () {
+        Haptics.longPress();
+        onMenu();
+      },
       child: Padding(
         padding: const EdgeInsets.fromLTRB(4, 0, 0, 0),
         child: Row(
@@ -640,7 +669,7 @@ class _ChangeRow extends StatelessWidget {
               child: Checkbox(value: staged, onChanged: (_) => onToggle()),
             ),
             SizedBox(
-              width: 18,
+              width: MediaQuery.textScalerOf(context).scale(18),
               child: Text(letter, style: codeStyle(color, size: 12, weight: FontWeight.w600)),
             ),
             Expanded(
@@ -659,11 +688,7 @@ class _ChangeRow extends StatelessWidget {
                 ],
               ),
             ),
-            IconButton(
-              tooltip: 'Actions',
-              icon: Icon(AppIcons.moreVert, size: 18, color: c.textMuted),
-              onPressed: onMenu,
-            ),
+            MoreButton(onPressed: onMenu),
           ],
         ),
       ),
@@ -749,6 +774,8 @@ class _CommitBar extends StatelessWidget {
                           controller.text = suggestCommitMessage(status.changes);
                           controller.selection = TextSelection.collapsed(offset: controller.text.length);
                         },
+                        // Fixed, so large text doesn't press it to the edge.
+                        style: TextButton.styleFrom(padding: const EdgeInsets.fromLTRB(8, 8, 12, 8)),
                         icon: const Icon(AppIcons.suggest, size: 16),
                         label: const Text('Suggest'),
                       ),
@@ -761,7 +788,7 @@ class _CommitBar extends StatelessWidget {
                         Expanded(
                           child: OutlinedButton(
                             onPressed: ready ? () => onCommit(push: true) : null,
-                            child: Text(all ? 'Commit all & push' : 'Commit & push'),
+                            child: Text(all ? 'Commit all & push' : 'Commit & push', textAlign: TextAlign.center),
                           ),
                         ),
                       if (canPush) const SizedBox(width: 8),

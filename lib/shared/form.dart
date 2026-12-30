@@ -36,8 +36,8 @@ class AppDialog extends StatelessWidget {
     required this.title,
     this.message,
     this.fields = const [],
-    required this.action,
-    required this.onAction,
+    this.action,
+    this.onAction,
     this.danger = false,
     this.cancel = 'Cancel',
   });
@@ -45,7 +45,9 @@ class AppDialog extends StatelessWidget {
   final String title;
   final String? message;
   final List<Widget> fields;
-  final String action;
+
+  /// Null while something runs that can't be stopped: no buttons.
+  final String? action;
 
   /// Null disables the action (e.g. until the form is valid).
   final VoidCallback? onAction;
@@ -65,14 +67,14 @@ class AppDialog extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(title, style: TextStyle(color: c.text, fontSize: 17, fontWeight: FontWeight.w600)),
+              Text(title, style: Theme.of(context).textTheme.titleMedium?.copyWith(color: c.text)),
               if (message != null) ...[
                 const SizedBox(height: 8),
                 Text(message!, style: TextStyle(color: c.textMuted, fontSize: 13, height: 1.45)),
               ],
               for (final field in fields) ...[const SizedBox(height: 16), field],
-              const SizedBox(height: 20),
-              Row(
+              SizedBox(height: action == null ? 8 : 20),
+              if (action case final action?) Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   TextButton(

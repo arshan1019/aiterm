@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../app/navigation.dart';
 import '../app/services.dart';
 import '../app/theme.dart';
+import '../agents/acp/agent_chats.dart';
 import '../agents/agent_installer.dart';
 import '../phone/phone_files.dart';
 import '../platform/android_env.dart';
@@ -13,6 +14,7 @@ import '../platform/haptics.dart';
 import '../git/git_screen.dart';
 import '../shared/action_sheet.dart';
 import '../shared/form.dart';
+import '../shared/more_button.dart';
 import '../shared/name_dialog.dart';
 import 'file_clipboard.dart';
 import 'file_system_service.dart';
@@ -66,7 +68,8 @@ class _FilesScreenState extends State<FilesScreen> {
     _lifecycle; // re-check phone access when back from system settings
     _checkPhoneAccess();
     _services.phone.addListener(_onPhoneChoices);
-    _services.navigation.addListener(_openPending);
+    _services.navigation.addListener(_onNavigation);
+    _clipboard.addListener(_onClipboard);
     if (_project == null) {
       _services.linux.addListener(_onLinuxChanged);
       _services.navigation.setBackHandler(AppTab.files, _browser.handleBack);
@@ -79,10 +82,32 @@ class _FilesScreenState extends State<FilesScreen> {
 
   Future<bool> _back() async => _browser.handleBack();
 
+  late bool _showing = _shown;
+  bool get _shown {
+    final nav = _services.navigation;
+    return switch (_project) {
+      final p? => nav.workspaceTab == WorkspaceTab.files && nav.shownProject?.id == p.id,
+      null => nav.tab == AppTab.files && nav.atTabs,
+    };
+  }
+
+  void _onNavigation() {
+    _openPending();
+    // Back on this tab: an agent or a terminal may have changed the folder.
+    final shown = _shown;
+    if (shown && !_showing && _browser.loaded) _browser.refresh().ignore();
+    _showing = shown;
+  }
+
+  /// Something else was copied (or nothing is any more).
+  void _onClipboard() {
+    if (_pasteError != null && mounted) setState(() => _pasteError = null);
+  }
+
   @override
   void dispose() {
     _services.phone.removeListener(_onPhoneChoices);
-    _services.navigation.removeListener(_openPending);
+    _services.navigation.removeListener(_onNavigation);
     if (_project == null) {
       _services.linux.removeListener(_onLinuxChanged);
       _services.navigation.setBackHandler(AppTab.files, null);
@@ -192,8 +217,21 @@ class _FilesScreenState extends State<FilesScreen> {
     }
   }
 
+  /// Runs a change to the files here; says so when it fails.
+  Future<void> _change(Future<void> Function() change) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await change();
+    } on FileSystemException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.osError?.message ?? e.message)));
+    } on PlatformException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message ?? 'That didn\'t work')));
+    }
+    _touched();
+  }
+
   void _open(FsEntry e) {
-    if (e.kind == EntryKind.directory) {
+    if (e.opensFolder) {
       _browser.open(e.path);
     } else if (_browser.fs.looksLikeText(e.name)) {
       Navigator.of(context).push(
@@ -209,8 +247,12 @@ class _FilesScreenState extends State<FilesScreen> {
     }
   }
 
-  Future<String?> _askName(String title, String action, {String initial = ''}) =>
-      showNameDialog(context, title: title, action: action, initial: initial, hint: 'name');
+  Future<String?> _askName(String title, String action, {FsEntry? renaming}) => showNameDialog(context,
+      title: title,
+      action: action,
+      initial: renaming?.name ?? '',
+      hint: 'name',
+      problem: (name) => _browser.nameProblem(name, renaming: renaming));
 
   void _add(String what) => switch (what) {
         'file' => _create(false),
@@ -221,8 +263,7 @@ class _FilesScreenState extends State<FilesScreen> {
 
   Future<void> _create(bool folder) async {
     final name = await _askName(folder ? 'New folder' : 'New file', 'Create');
-    if (name != null) await _browser.create(name, folder: folder);
-    _touched();
+    if (name != null) await _change(() => _browser.create(name, folder: folder));
   }
 
   /// A new terminal tab in [folder] (a host path; the current folder by
@@ -231,7 +272,9 @@ class _FilesScreenState extends State<FilesScreen> {
     final linux = _services.linux;
     final cwd = linux.guestPath(folder ?? _browser.current);
     if (_project case final p?) {
-      // Stays in the project: a session in its agent tab.
+      // Stays in the project: a session in its agent tab, in front of its
+      // blocks.
+      _services.chats.show(p.path, AgentView.terminal);
       _services.tabs.open(cwd: cwd, project: p.path);
       _services.navigation.openWorkspaceTab(WorkspaceTab.agent);
       return;
@@ -282,7 +325,7 @@ class _FilesScreenState extends State<FilesScreen> {
       showActionSheet(context, title: e.name, actions: [
         SheetAction(AppIcons.copy, 'Copy', () => _clipboard.copy([e])),
         null,
-        if (item != null) SheetAction(AppIcons.linkOff, 'Remove', () => _services.phone.forget(item), danger: true),
+        if (item != null) SheetAction(AppIcons.linkOff, 'Remove from Files', () => _services.phone.forget(item)),
       ]);
       return;
     }
@@ -309,13 +352,12 @@ class _FilesScreenState extends State<FilesScreen> {
         SheetAction(AppIcons.copy, 'Copy', () => _clipboard.copy([e])),
         SheetAction(AppIcons.cut, 'Move', () => _clipboard.cut([e])),
         SheetAction(AppIcons.rename, 'Rename', () async {
-          final name = await _askName('Rename', 'Rename', initial: e.name);
-          if (name != null) await _browser.rename(e, name);
-          _touched();
+          final name = await _askName('Rename', 'Rename', renaming: e);
+          if (name != null && name != e.name) await _change(() => _browser.rename(e, name));
         }),
+        null,
         SheetAction(AppIcons.delete, 'Delete', () async {
-          if (await _confirmDelete(e)) await _browser.delete(e);
-          _touched();
+          if (await _confirmDelete(e)) await _change(() => _browser.delete(e));
         }, danger: true),
       ],
     );
@@ -385,9 +427,14 @@ class _FilesScreenState extends State<FilesScreen> {
                       ),
                     ),
             ),
-            _PasteBar(clipboard: _clipboard, onPaste: _onPhoneChoicesRoot ? null : _paste, error: _pasteError),
           ],
         ),
+      ),
+      // Not in the body: the + button would cover Paste here.
+      bottomNavigationBar: ListenableBuilder(
+        listenable: _browser,
+        builder: (context, _) =>
+            _PasteBar(clipboard: _clipboard, onPaste: _onPhoneChoicesRoot ? null : _paste, error: _pasteError),
       ),
       // Nothing can be created among the chosen folders themselves.
       floatingActionButton: ListenableBuilder(
@@ -465,6 +512,29 @@ class _HeaderState extends State<_Header> {
     });
   }
 
+  /// The folder shown: the same menu, in the same order, as a folder's row.
+  void _menu(BuildContext context) {
+    final b = widget.browser;
+    showActionSheet(context, title: b.crumbs.last.label, actions: [
+      if (widget.phoneChoices) ...[
+        SheetAction(AppIcons.folderNew, 'Choose folders', () => widget.onChooseFolder?.call()),
+        SheetAction(AppIcons.description, 'Choose files', () => widget.onChooseFiles?.call()),
+        SheetAction(AppIcons.folderOpen, 'Allow all files', () => widget.onAllFiles?.call()),
+      ] else
+        SheetAction(AppIcons.terminal, 'Open terminal here', widget.onOpenTerminal),
+      if (widget.onOpenAgent case final open?)
+        for (final agent in widget.agents.installed)
+          SheetAction(AppIcons.agent, 'Open in ${agent.name}', () => open(agent.id), accent: true),
+      if (widget.onProject case final open?) SheetAction(AppIcons.project, 'Open as project', open),
+      if (widget.onGit case final git?) SheetAction(AppIcons.branch, 'Git changes', git),
+      null,
+      if (b.current != b.location.root)
+        SheetAction(AppIcons.home, widget.homeLabel, () => b.open(b.location.root)),
+      SheetAction(b.showHidden ? AppIcons.checkBox : AppIcons.checkBoxBlank, 'Show hidden', b.toggleHidden),
+      SheetAction(AppIcons.refresh, 'Refresh', () => b.refresh().ignore()),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -511,40 +581,7 @@ class _HeaderState extends State<_Header> {
               },
             ),
           ),
-          PopupMenuButton<String>(
-            tooltip: 'Folder actions',
-            icon: Icon(AppIcons.moreVert, color: c.textMuted, size: 20),
-            onSelected: (v) => switch (v) {
-              'terminal' => widget.onOpenTerminal(),
-              final v when v.startsWith('agent:') => widget.onOpenAgent?.call(v.substring(6)),
-              'git' => widget.onGit?.call(),
-              'project' => widget.onProject?.call(),
-              'home' => b.open(b.location.root),
-              'choose-folder' => widget.onChooseFolder?.call(),
-              'choose-files' => widget.onChooseFiles?.call(),
-              'all-files' => widget.onAllFiles?.call(),
-              'hidden' => b.toggleHidden(),
-              _ => b.refresh(),
-            },
-            itemBuilder: (context) => [
-              if (widget.phoneChoices) ...[
-                const PopupMenuItem(value: 'choose-folder', child: Text('Choose folder')),
-                const PopupMenuItem(value: 'choose-files', child: Text('Choose files')),
-                const PopupMenuItem(value: 'all-files', child: Text('Allow all files')),
-                const PopupMenuDivider(),
-              ] else
-                const PopupMenuItem(value: 'terminal', child: Text('Open terminal here')),
-              if (widget.onOpenAgent != null)
-                for (final agent in widget.agents.installed)
-                  PopupMenuItem(value: 'agent:${agent.id}', child: Text('Open in ${agent.name}')),
-              if (widget.onProject != null) const PopupMenuItem(value: 'project', child: Text('Open as project')),
-              if (widget.onGit != null) const PopupMenuItem(value: 'git', child: Text('Git changes')),
-              const PopupMenuDivider(),
-              PopupMenuItem(value: 'home', child: Text(widget.homeLabel)),
-              CheckedPopupMenuItem(value: 'hidden', checked: b.showHidden, child: const Text('Show hidden')),
-              const PopupMenuItem(value: 'refresh', child: Text('Refresh')),
-            ],
-          ),
+          MoreButton(tooltip: 'Folder actions', onPressed: () => _menu(context)),
         ],
       ),
     );
@@ -628,8 +665,10 @@ class _ListingState extends State<_Listing> {
               // grow with the text size.
               itemBuilder: (context, i) {
                 final e = entries[i];
-                final dir = e.kind == EntryKind.directory;
+                final dir = e.opensFolder;
                 return ListTile(
+                  // The ⋮ lines up with the header's.
+                  contentPadding: const EdgeInsets.only(left: 16),
                   leading: Icon(
                     dir ? AppIcons.folder : AppIcons.description,
                     fill: dir ? 1 : 0,
@@ -644,11 +683,7 @@ class _ListingState extends State<_Listing> {
                   subtitle: dir ? null : Text(_size(e.size), style: TextStyle(color: c.textMuted, fontSize: 11)),
                   // Actions are always a visible tap away; long-press is
                   // only a shortcut to the same menu.
-                  trailing: IconButton(
-                    tooltip: 'Actions',
-                    icon: Icon(AppIcons.moreVert, size: 18, color: c.textMuted),
-                    onPressed: () => widget.onActions(e),
-                  ),
+                  trailing: MoreButton(onPressed: () => widget.onActions(e)),
                   onTap: () => widget.onOpen(e),
                   onLongPress: () {
                     Haptics.longPress();

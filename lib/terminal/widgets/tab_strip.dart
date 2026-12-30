@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 import '../../app/theme.dart';
 import '../../platform/haptics.dart';
+import '../../shared/scrolling_tabs.dart';
 import '../terminal_session.dart';
 import '../terminal_tabs.dart';
 import '../../app/icons.dart';
 
 /// The row of terminal tabs. Tap to switch; tap the active tab or
 /// long-press any tab for pin / rename / close.
-class TabStrip extends StatefulWidget {
+class TabStrip extends StatelessWidget {
   const TabStrip({super.key, required this.tabs, this.scope, required this.onMenu, required this.onNew});
 
   final TerminalTabs tabs;
@@ -20,72 +21,36 @@ class TabStrip extends StatefulWidget {
   static const height = 44.0;
 
   @override
-  State<TabStrip> createState() => _TabStripState();
-}
-
-class _TabStripState extends State<TabStrip> {
-  final _scroll = ScrollController();
-  int _count = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _count = widget.tabs.inScope(widget.scope).length;
-    widget.tabs.addListener(_onTabs);
-  }
-
-  @override
-  void dispose() {
-    widget.tabs.removeListener(_onTabs);
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  void _onTabs() {
-    final count = widget.tabs.inScope(widget.scope).length;
-    if (count > _count) {
-      // A tab was opened at the end: bring it into view.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_scroll.hasClients) {
-          _scroll.animateTo(_scroll.position.maxScrollExtent, duration: Motion.standard, curve: Motion.move);
-        }
-      });
-    }
-    _count = count;
-  }
-
-  @override
   Widget build(BuildContext context) {
     final c = context.colors;
     return Container(
-      height: TabStrip.height,
+      height: height,
       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.border, width: 0.5))),
       child: Row(
         children: [
           Expanded(
             child: ListenableBuilder(
-              listenable: widget.tabs,
+              listenable: tabs,
               builder: (context, _) {
-                final tabs = widget.tabs.inScope(widget.scope);
-                final activeId = widget.tabs.activeIn(widget.scope)?.id;
-                return ListView.builder(
-                  controller: _scroll,
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.fromLTRB(6, 5, 0, 5),
-                  itemCount: tabs.length,
-                  itemBuilder: (context, i) => _Tab(
-                    key: ValueKey(tabs[i].id),
-                    session: tabs[i],
-                    active: tabs[i].id == activeId,
-                    onTap: () => tabs[i].id == activeId
-                        ? widget.onMenu(tabs[i])
-                        : widget.tabs.select(tabs[i]),
-                    onLongPress: () {
-                      Haptics.longPress();
-                      widget.onMenu(tabs[i]);
-                    },
-                    onClose: () => widget.tabs.close(tabs[i]),
-                  ),
+                final activeId = tabs.activeIn(scope)?.id;
+                return ScrollingTabs(
+                  active: activeId,
+                  tabs: [
+                    for (final t in tabs.inScope(scope))
+                      (
+                        t.id,
+                        _Tab(
+                          session: t,
+                          active: t.id == activeId,
+                          onTap: () => t.id == activeId ? onMenu(t) : tabs.select(t),
+                          onLongPress: () {
+                            Haptics.longPress();
+                            onMenu(t);
+                          },
+                          onClose: () => tabs.close(t),
+                        ),
+                      ),
+                  ],
                 );
               },
             ),
@@ -95,7 +60,7 @@ class _TabStripState extends State<TabStrip> {
             child: IconButton(
               tooltip: 'New tab',
               iconSize: 20,
-              onPressed: widget.onNew,
+              onPressed: onNew,
               icon: Icon(AppIcons.add, color: c.textMuted),
             ),
           ),
@@ -107,7 +72,6 @@ class _TabStripState extends State<TabStrip> {
 
 class _Tab extends StatelessWidget {
   const _Tab({
-    super.key,
     required this.session,
     required this.active,
     required this.onTap,
@@ -161,7 +125,8 @@ class _Tab extends StatelessWidget {
               ],
               AnimatedDefaultTextStyle(
                 duration: Motion.standard,
-                style: TextStyle(
+                // On the app's own style: this replaces it, font included.
+                style: DefaultTextStyle.of(context).style.copyWith(
                   color: active ? c.text : c.textMuted,
                   fontSize: 12,
                   fontWeight: active ? FontWeight.w600 : FontWeight.w400,

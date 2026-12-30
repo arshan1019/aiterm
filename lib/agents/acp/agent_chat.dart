@@ -293,8 +293,31 @@ class AgentChat extends ChangeNotifier implements AcpSessionHandler {
   /// A message sent before the session was up, going out once it is.
   (String, List<ChatAttachment>)? _queued;
 
+  /// [_queued]'s entry. It stays last while a past session replays above it.
+  UserEntry? _queuedEntry;
+
+  /// What's in the message box, unsent: kept here so switching chats (or
+  /// leaving the project) doesn't lose it.
+  String draft = '';
+  List<ChatAttachment> draftFiles = const [];
+
   /// A turn is running (or waiting for the session to go out).
-  bool get busy => state == ChatState.working || _queued != null;
+  bool get busy => state == ChatState.working || (_queued != null && accepting);
+
+  /// Turns ended so far (a short one starts and ends between two frames).
+  int turns = 0;
+
+  /// Where the agent's entries end: before a message still waiting to go.
+  int get _end {
+    final queued = _queuedEntry;
+    final i = queued == null ? -1 : entries.lastIndexOf(queued);
+    return i < 0 ? entries.length : i;
+  }
+
+  void _add(ChatEntry e) => entries.insert(_end, e);
+
+  /// The agent's latest entry.
+  ChatEntry? get _last => _end == 0 ? null : entries[_end - 1];
 
   /// The ACP session this chat is on (null while it opens one).
   String? get sessionId => _sessionId;
@@ -312,8 +335,10 @@ class AgentChat extends ChangeNotifier implements AcpSessionHandler {
   /// Starts the agent (or joins it, when another chat already runs it)
   /// and opens this chat's session: [load] (a past chat from History), or
   /// the remembered one.
+  ///
+  /// Again after the agent stopped: back on the session it was on.
   Future<void> start({String? load}) async {
-    if (load != null) _load = load;
+    _load = load ?? _load ?? _sessionId;
     state = ChatState.preparing;
     detail = null;
     _changed();
@@ -357,6 +382,7 @@ class AgentChat extends ChangeNotifier implements AcpSessionHandler {
   Future<void> _openSession({required bool resume}) async {
     final saved = resume ? (_load ?? _sessions.sessionFor(agent.id, cwd)) : null;
     _load = null;
+    var loaded = false;
     final extra = attachmentsDir != null && host.can('additionalDirectories')
         ? {'additionalDirectories': [attachmentsDir]}
         : const <String, Object?>{};
@@ -364,11 +390,28 @@ class AgentChat extends ChangeNotifier implements AcpSessionHandler {
       if (saved != null && host.capabilities['loadSession'] == true) {
         _sessionId = saved; // its replayed history arrives before the reply
         host.attach(saved, this);
+        // The replay brings the conversation back, so what's shown makes
+        // way for it (and returns if the session can't be loaded).
+        final shown = entries.sublist(0, _end);
+        final tools = {..._tools};
+        void putBack() {
+          entries.replaceRange(0, _end, shown);
+          _tools
+            ..clear()
+            ..addAll(tools);
+        }
+
+        entries.removeRange(0, _end);
+        _tools.clear();
         try {
-          return await host.request('session/load', {'sessionId': saved, 'cwd': cwd, 'mcpServers': [], ...extra});
+          final session =
+              await host.request('session/load', {'sessionId': saved, 'cwd': cwd, 'mcpServers': [], ...extra});
+          loaded = true;
+          return session;
         } on AcpError catch (e) {
           host.detach(saved, this);
-          if (e.code == AcpError.authRequired) rethrow;
+          putBack();
+          if (e.code == AcpError.authRequired || e.code == AcpError.closed) rethrow;
           // Gone (or unreadable): start a new one.
         }
       }
@@ -380,12 +423,17 @@ class AgentChat extends ChangeNotifier implements AcpSessionHandler {
     });
     if (_disposed) return;
     if (remembers) _sessions.remember(agent.id, cwd, _sessionId);
+    if (loaded) {
+      _settleTools(); // the ones a killed turn left open
+    } else if (_end > 0) {
+      _add(NoticeEntry(_nextEntry++, 'New session. The agent doesn\'t remember the messages above.'));
+    }
     _readOptions(session);
     state = ChatState.ready;
     _changed();
     await _applyPreferred();
     if (_queued case (final text, final files)?) {
-      _queued = null;
+      _queued = _queuedEntry = null;
       await _prompt(text, files);
     }
   }
@@ -394,6 +442,7 @@ class AgentChat extends ChangeNotifier implements AcpSessionHandler {
     state = ChatState.failed;
     detail = why;
     _cancelPermissions();
+    _settleTools();
     _changed();
   }
 
@@ -401,9 +450,11 @@ class AgentChat extends ChangeNotifier implements AcpSessionHandler {
   /// shows at once and goes out when the session is up.
   Future<void> send(String text, {List<ChatAttachment> attachments = const []}) async {
     if ((text.trim().isEmpty && attachments.isEmpty) || busy || !accepting) return;
-    entries.add(UserEntry(_nextEntry++, text, attachments));
+    final entry = UserEntry(_nextEntry++, text, attachments);
+    entries.add(entry);
     if (state != ChatState.ready) {
       _queued = (text, attachments);
+      _queuedEntry = entry;
       _changed();
       return;
     }
@@ -439,11 +490,13 @@ class AgentChat extends ChangeNotifier implements AcpSessionHandler {
         _ => null,
       };
       if (note != null) entries.add(NoticeEntry(_nextEntry++, note));
+      turns++;
       _settleTools();
       if (state == ChatState.working) state = ChatState.ready;
     } on AcpError catch (e) {
       if (e.code == AcpError.closed) return; // The exit handler reports it.
       entries.add(NoticeEntry(_nextEntry++, e.message, error: true));
+      turns++;
       _settleTools();
       if (e.code == AcpError.authRequired) {
         state = ChatState.signedOut;
@@ -464,7 +517,7 @@ class AgentChat extends ChangeNotifier implements AcpSessionHandler {
   /// Stops the running turn.
   void cancel() {
     if (_queued != null) {
-      _queued = null;
+      _queued = _queuedEntry = null;
       entries.add(NoticeEntry(_nextEntry++, 'Stopped.'));
       _changed();
       return;
@@ -556,8 +609,13 @@ class AgentChat extends ChangeNotifier implements AcpSessionHandler {
     _tools.clear();
     final wasBusy = busy;
     _cancelPermissions();
-    _queued = null;
-    if (!host.alive || state == ChatState.failed || state == ChatState.signedOut) return start();
+    _queued = _queuedEntry = null;
+    _load = null;
+    if (!host.alive || state == ChatState.failed || state == ChatState.signedOut) {
+      if (old != null) host.detach(old, this);
+      _sessionId = null; // a new conversation, not the old one again
+      return start();
+    }
     if (old != null) {
       if (wasBusy) host.notify('session/cancel', {'sessionId': old});
       _closeSession(old);
@@ -630,11 +688,11 @@ class AgentChat extends ChangeNotifier implements AcpSessionHandler {
         // A loaded session replaying what the user said.
         final text = _text(u['content']);
         if (text == null) break;
-        final last = entries.lastOrNull;
+        final last = _last;
         if (last is UserEntry && state != ChatState.working) {
           last.text += text;
         } else {
-          entries.add(UserEntry(_nextEntry++, text));
+          _add(UserEntry(_nextEntry++, text));
         }
       case 'agent_message_chunk':
         final text = _text(u['content']);
@@ -666,13 +724,13 @@ class AgentChat extends ChangeNotifier implements AcpSessionHandler {
       block is Map && block['type'] == 'text' && block['text'] is String ? block['text'] as String : null;
 
   void _chunk<T extends ChatEntry>(String? messageId, String text, T Function(int, String?) make) {
-    final last = entries.lastOrNull;
+    final last = _last;
     final same = switch (last) {
       MessageEntry m when T == MessageEntry => messageId == null || m.messageId == messageId,
       ThoughtEntry m when T == ThoughtEntry => messageId == null || m.messageId == messageId,
       _ => false,
     };
-    final entry = same ? last! : (make(_nextEntry++, messageId)..let(entries.add));
+    final entry = same ? last! : (make(_nextEntry++, messageId)..let(_add));
     switch (entry) {
       case MessageEntry m:
         m.text.write(text);
@@ -684,7 +742,7 @@ class AgentChat extends ChangeNotifier implements AcpSessionHandler {
 
   ToolEntry _tool(AcpParams u) {
     final id = u['toolCallId'] as String? ?? '';
-    final tool = _tools[id] ??= (ToolEntry(_nextEntry++, id)..let(entries.add));
+    final tool = _tools[id] ??= (ToolEntry(_nextEntry++, id)..let(_add));
     if (u['title'] is String) tool.title = u['title'] as String;
     if (u['kind'] is String) {
       tool.kind = ToolKind.values.asNameMap()[u['kind']] ?? ToolKind.other;
@@ -732,9 +790,10 @@ class AgentChat extends ChangeNotifier implements AcpSessionHandler {
           ),
     ];
     // One plan per turn, updated in place.
-    final lastUser = entries.lastIndexWhere((e) => e is UserEntry);
-    final existing = entries.skip(lastUser + 1).whereType<PlanEntry>().lastOrNull;
-    (existing ?? (PlanEntry(_nextEntry++)..let(entries.add))).steps = steps;
+    final said = entries.sublist(0, _end);
+    final lastUser = said.lastIndexWhere((e) => e is UserEntry);
+    final existing = said.skip(lastUser + 1).whereType<PlanEntry>().lastOrNull;
+    (existing ?? (PlanEntry(_nextEntry++)..let(_add))).steps = steps;
   }
 
   Future<Object?> _onRequest(String method, AcpParams params) {

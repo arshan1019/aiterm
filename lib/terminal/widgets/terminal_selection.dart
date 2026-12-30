@@ -4,7 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:xterm/xterm.dart';
 // ignore: implementation_imports
 import 'package:xterm/src/ui/render.dart' show RenderTerminal;
+import '../../app/services.dart';
 import '../../app/theme.dart';
+import '../../platform/haptics.dart';
 import '../link_detector.dart';
 
 /// Selection for the terminal, built on xterm's selection:
@@ -75,6 +77,15 @@ class _TerminalSelectionState extends State<TerminalSelection> {
     super.initState();
     widget.controller.addListener(_onSelection);
     widget.terminal.addListener(_onOutput);
+    _closers.add(_close);
+  }
+
+  /// Back closes the selection and its toolbar before it leaves the screen.
+  late final _closers = context.services.navigation.closers;
+  bool _close() {
+    if (!widget.visible || !_overlay.isShowing) return false;
+    _clear();
+    return true;
   }
 
   @override
@@ -90,6 +101,7 @@ class _TerminalSelectionState extends State<TerminalSelection> {
 
   @override
   void dispose() {
+    _closers.remove(_close);
     widget.controller.removeListener(_onSelection);
     widget.terminal.removeListener(_onOutput);
     super.dispose();
@@ -115,7 +127,7 @@ class _TerminalSelectionState extends State<TerminalSelection> {
       }
       return;
     }
-    HapticFeedback.selectionClick();
+    Haptics.tick();
     _select(link);
     _refresh();
   }
@@ -211,10 +223,11 @@ class _TerminalSelectionState extends State<TerminalSelection> {
       return;
     }
     if (widget.controller.selection != null) {
+      if (!_moved) Haptics.longPress();
       _shown++;
       _refresh();
     } else if (!_moved) {
-      HapticFeedback.selectionClick();
+      Haptics.longPress();
       _pasteAt = e.position;
       _refresh();
     }
@@ -236,7 +249,7 @@ class _TerminalSelectionState extends State<TerminalSelection> {
       _finger = d.globalPosition;
       _link = null; // a hand-adjusted range copies as text, not as a link
     });
-    HapticFeedback.selectionClick();
+    Haptics.tick();
   }
 
   void _dragUpdate(DragUpdateDetails d) {
@@ -264,7 +277,7 @@ class _TerminalSelectionState extends State<TerminalSelection> {
       finish = boundary;
     }
     if (begin != sel.begin || finish != sel.end) {
-      HapticFeedback.selectionClick();
+      Haptics.tick();
       _setRange(begin, finish);
     }
     setState(() {});
@@ -285,7 +298,7 @@ class _TerminalSelectionState extends State<TerminalSelection> {
             ? ''
             : widget.terminal.buffer.getText(sel).split('\n').map((l) => l.trimRight()).join('\n'));
     if (text.isNotEmpty) Clipboard.setData(ClipboardData(text: text));
-    HapticFeedback.lightImpact();
+    Haptics.tick();
     _clear();
   }
 

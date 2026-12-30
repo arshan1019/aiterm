@@ -37,6 +37,9 @@ class FilesBrowser extends ChangeNotifier {
 
   String _root;
   String _current;
+
+  /// The folder being listed (it becomes [current] once read).
+  late String _target = _current;
   List<FilesLocation> _locations;
   LocationKind _kind = LocationKind.linux;
 
@@ -136,22 +139,22 @@ class FilesBrowser extends ChangeNotifier {
   Future<void> load() => _show(_current, deeper: true);
 
   Future<void> open(String path) async {
-    if (path == _current) return;
-    _back.add(_current);
+    if (path == _target) return;
+    _back.add(_target);
     _forward.clear();
     await _show(path, deeper: _isInside(path, _current));
   }
 
   Future<void> back() async {
     if (_back.isEmpty) return;
-    _forward.add(_current);
+    _forward.add(_target);
     final to = _back.removeLast();
     await _show(to, deeper: _isInside(to, _current));
   }
 
   Future<void> forward() async {
     if (_forward.isEmpty) return;
-    _back.add(_current);
+    _back.add(_target);
     final to = _forward.removeLast();
     await _show(to, deeper: _isInside(to, _current));
   }
@@ -173,7 +176,7 @@ class FilesBrowser extends ChangeNotifier {
     return false;
   }
 
-  Future<void> refresh() => _show(_current, deeper: movedDeeper, notifyOnly: true);
+  Future<void> refresh() => _show(_target, deeper: movedDeeper, notifyOnly: true);
 
   void toggleHidden() {
     _showHidden = !_showHidden;
@@ -181,14 +184,41 @@ class FilesBrowser extends ChangeNotifier {
   }
 
   // Loads first, then switches, so the old listing stays up until the new
-  // one is ready (no spinner flash between folders).
+  // one is ready (no spinner flash between folders). The last one asked for
+  // wins, however long each takes to read.
   Future<void> _show(String path, {required bool deeper, bool notifyOnly = false}) async {
-    final entries = await _fs.list(path);
+    final showing = ++_showing;
+    _target = path;
+    final List<FsEntry> entries;
+    try {
+      entries = await _fs.list(path);
+    } catch (_) {
+      if (showing == _showing) _target = _current;
+      rethrow;
+    }
+    if (showing != _showing || _disposed) return;
     _current = path;
     _entries = entries;
     _loaded = true;
     if (!notifyOnly) movedDeeper = deeper;
     notifyListeners();
+  }
+
+  var _showing = 0;
+  var _disposed = false;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
+  /// Why an entry here can't be called [name], or null: names are unique
+  /// (creating or renaming over one would replace it).
+  String? nameProblem(String name, {FsEntry? renaming}) {
+    if (name == renaming?.name) return null;
+    if (name == '.' || name == '..' || name.contains('/')) return 'Names can\'t contain “/”';
+    return _entries.any((e) => e.name == name) ? '“$name” already exists' : null;
   }
 
   static bool _isInside(String path, String folder) => path.startsWith('$folder/');

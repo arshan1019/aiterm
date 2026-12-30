@@ -10,13 +10,17 @@ class FsEntry {
   final int size;
   final DateTime modified;
 
+  /// A folder, or a link to one: tapping it goes in.
+  final bool opensFolder;
+
   FsEntry({
     required this.name,
     required this.path,
     required this.kind,
     required this.size,
     required this.modified,
-  });
+    bool? opensFolder,
+  }) : opensFolder = opensFolder ?? kind == EntryKind.directory;
 }
 
 /// Files for the Files tab: local paths through dart:io, and phone folders
@@ -55,6 +59,7 @@ class FileSystemService {
         kind: kind,
         size: stat.size,
         modified: stat.modified,
+        opensFolder: stat.type == FileSystemEntityType.directory, // followed, for links
       ));
     }
     return _sorted(entries);
@@ -93,12 +98,7 @@ class FileSystemService {
 
   List<FsEntry> _sorted(List<FsEntry> entries) {
     entries.sort((a, b) {
-      if (a.kind == EntryKind.directory && b.kind != EntryKind.directory) {
-        return -1;
-      }
-      if (b.kind == EntryKind.directory && a.kind != EntryKind.directory) {
-        return 1;
-      }
+      if (a.opensFolder != b.opensFolder) return a.opensFolder ? -1 : 1;
       return a.name.toLowerCase().compareTo(b.name.toLowerCase());
     });
     return entries;
@@ -120,6 +120,8 @@ class FileSystemService {
     if (PhonePath.isPhone(entry.path)) return phone!.delete(PhonePath.parse(entry.path)!);
     if (entry.kind == EntryKind.directory) {
       await Directory(entry.path).delete(recursive: true);
+    } else if (entry.kind == EntryKind.link) {
+      await Link(entry.path).delete(); // the link, never what it points at
     } else {
       await File(entry.path).delete();
     }
@@ -129,8 +131,15 @@ class FileSystemService {
     if (PhonePath.isPhone(entry.path)) return phone!.rename(PhonePath.parse(entry.path)!, newName);
     final parent = Directory(entry.path).parent.path;
     final newPath = '$parent/$newName';
+    // Android and Linux both replace an existing file without a word.
+    if (await FileSystemEntity.type(newPath, followLinks: false) != FileSystemEntityType.notFound &&
+        !await FileSystemEntity.identical(entry.path, newPath)) {
+      throw FileSystemException('“$newName” already exists', newPath);
+    }
     if (entry.kind == EntryKind.directory) {
       await Directory(entry.path).rename(newPath);
+    } else if (entry.kind == EntryKind.link) {
+      await Link(entry.path).rename(newPath);
     } else {
       await File(entry.path).rename(newPath);
     }

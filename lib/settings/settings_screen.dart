@@ -12,6 +12,8 @@ import '../projects/projects_screen.dart';
 import '../keep_alive/keep_alive_view.dart';
 import '../keep_alive/keep_alive_controller.dart';
 import '../linux/linux_environment.dart';
+import '../shared/action_sheet.dart';
+import '../shared/more_button.dart';
 import '../shared/name_dialog.dart';
 import '../shared/form.dart';
 import '../shared/group.dart';
@@ -205,7 +207,7 @@ class _KeepAliveSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: controller,
-        builder: (context, _) => _Section(title: 'Keep sessions alive', children: [
+        builder: (context, _) => _Section(title: 'Keep agents running', children: [
           if (controller.steps.isEmpty)
             ListTile(
               title: const Text('Checking…', style: TextStyle(fontSize: 14)),
@@ -288,6 +290,13 @@ class _SshSection extends StatelessWidget {
         .showSnackBar(const SnackBar(content: Text('Public key copied. Add it on GitHub under Settings → SSH keys.')));
   }
 
+  void _menu(BuildContext context, SshKey key) => showActionSheet(context, title: key.name, actions: [
+        SheetAction(AppIcons.copy, 'Copy public key', () => _copy(context, key)),
+        if (github.user != null) SheetAction(AppIcons.cloudUpload, 'Add to GitHub', () => _addToGitHub(context, key)),
+        null,
+        SheetAction(AppIcons.delete, 'Delete', () => _delete(context, key), danger: true),
+      ]);
+
   Future<void> _delete(BuildContext context, SshKey key) async {
     final ok = await confirmAction(context,
         title: 'Delete “${key.name}”?',
@@ -314,27 +323,12 @@ class _SshSection extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(color: c.textMuted, fontSize: 11),
               ),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (github.user != null)
-                    IconButton(
-                      tooltip: 'Add to GitHub',
-                      icon: const Icon(AppIcons.cloudUpload, size: 18),
-                      onPressed: () => _addToGitHub(context, key),
-                    ),
-                  IconButton(
-                    tooltip: 'Copy public key',
-                    icon: const Icon(AppIcons.copy, size: 18),
-                    onPressed: () => _copy(context, key),
-                  ),
-                  IconButton(
-                    tooltip: 'Delete',
-                    icon: Icon(AppIcons.delete, size: 18, color: c.danger),
-                    onPressed: () => _delete(context, key),
-                  ),
-                ],
-              ),
+              contentPadding: const EdgeInsets.only(left: 16),
+              trailing: MoreButton(tooltip: 'Key actions', onPressed: () => _menu(context, key)),
+              onLongPress: () {
+                Haptics.longPress();
+                _menu(context, key);
+              },
             ),
           if (keys.error case final e?)
             Padding(

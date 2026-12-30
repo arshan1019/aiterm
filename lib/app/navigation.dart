@@ -76,6 +76,11 @@ class AppNavigation extends ChangeNotifier {
   /// The workspace tabs' own back history (folders, web pages).
   final workspaceBack = <WorkspaceTab, Future<bool> Function()>{};
 
+  /// Closes what's on top of the page without being a page itself (a text
+  /// selection and its toolbar); each returns true when it closed something.
+  final closers = <bool Function()>{};
+  bool _closeTop() => closers.toList().any((close) => close());
+
   void _toTabs() => navigatorKey.currentState?.popUntil((r) => r.isFirst);
 
   void open(AppTab tab) {
@@ -134,6 +139,7 @@ class AppNavigation extends ChangeNotifier {
   /// Android back over the tabs: the current tab's own history first, then
   /// home (projects). False means nothing is left and the app should close.
   bool handleBack() {
+    if (_closeTop()) return true;
     if (_backHandlers[_tab]?.call() ?? false) return true;
     if (_tab != AppTab.projects) {
       open(AppTab.projects);
@@ -145,6 +151,7 @@ class AppNavigation extends ChangeNotifier {
   /// Android back in a workspace: the tab's own history, then its first
   /// tab. False means leave the workspace.
   Future<bool> handleWorkspaceBack() async {
+    if (_closeTop()) return true;
     if (await workspaceBack[_workspaceTab]?.call() ?? false) return true;
     if (_workspaceTab != WorkspaceTab.agent) {
       openWorkspaceTab(WorkspaceTab.agent);

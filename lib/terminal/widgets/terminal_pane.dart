@@ -85,7 +85,7 @@ class _TerminalPaneState extends State<TerminalPane> {
       await AndroidEnv.openUrl(url);
     } on PlatformException catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message ?? 'Could not open the link')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message ?? 'Couldn\'t open the link')));
       }
     }
   }
@@ -192,7 +192,7 @@ class _TerminalPaneState extends State<TerminalPane> {
         isError: killed || _session.error != null,
         action: 'Restart',
         onAction: _restart,
-        secondary: killed ? 'Keep alive' : null,
+        secondary: killed ? 'Fix' : null,
         onSecondary: () => showKeepAlive(context),
       );
     }

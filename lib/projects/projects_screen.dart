@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../agents/acp/agent_chat.dart';
 import '../agents/agent_installer.dart';
 import '../git/github_button.dart';
 import '../git/github_repos_screen.dart';
@@ -6,9 +7,11 @@ import '../agents/agents_screen.dart';
 import '../app/services.dart';
 import '../app/theme.dart';
 import '../git/git_repo.dart';
+import '../platform/haptics.dart';
 import '../preview/preview_screen.dart';
 import '../shared/action_sheet.dart';
 import '../shared/format.dart';
+import '../shared/more_button.dart';
 import '../terminal/terminal_session.dart';
 import '../onboarding/setup_view.dart';
 import 'new_project.dart';
@@ -47,7 +50,7 @@ class _Projects extends StatelessWidget {
     final c = context.colors;
     return Scaffold(
       body: ListenableBuilder(
-        listenable: Listenable.merge([s.projects, s.agents, s.preview, s.tabs]),
+        listenable: Listenable.merge([s.projects, s.agents, s.preview, s.tabs, s.chats]),
         builder: (context, _) {
           final projects = s.projects.projects;
           return ListView(
@@ -285,6 +288,27 @@ class _ProjectCardState extends State<_ProjectCard> {
     if (repo.status == null) repo.refreshSoon();
   }
 
+  /// The project's agent and what it's doing, in a terminal or as blocks;
+  /// one waiting for the user first.
+  (String, SessionActivity)? _agent(String path) {
+    final all = [
+      for (final t in _s.tabs.tabs)
+        if (t.project == path && t.agent != null) (t.agent!, t.activity.value),
+      for (final chat in _s.chats.inProject(path))
+        (
+          chat.agent.id,
+          chat.asks.isNotEmpty
+              ? SessionActivity.needsInput
+              : chat.state == ChatState.failed
+              ? SessionActivity.ended
+              : chat.busy
+              ? SessionActivity.working
+              : SessionActivity.idle,
+        ),
+    ];
+    return all.where((a) => a.$2 == SessionActivity.needsInput).firstOrNull ?? all.firstOrNull;
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -295,6 +319,10 @@ class _ProjectCardState extends State<_ProjectCard> {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => openProject(context, p),
+        onLongPress: () {
+          Haptics.longPress();
+          showProjectActions(context, p);
+        },
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
           child: Row(
@@ -321,22 +349,24 @@ class _ProjectCardState extends State<_ProjectCard> {
                       ],
                     ),
                     const SizedBox(height: 6),
-                    if (_s.tabs.tabs.where((t) => t.project == p.path && t.agent != null).firstOrNull case final tab?) ...[
+                    if (_agent(p.path) case (final agent, final activity)?) ...[
                       Row(children: [
                         Icon(AppIcons.agent, size: 13, color: c.accent),
                         const SizedBox(width: 4),
-                        Text(
-                          '${AgentInstaller.recipe(tab.agent!).name} · ${switch (tab.activity.value) {
+                        Flexible(child: Text(
+                          '${AgentInstaller.recipe(agent).name} · ${switch (activity) {
                             SessionActivity.working => 'working',
                             SessionActivity.needsInput => 'needs input',
                             SessionActivity.idle => 'idle',
                             SessionActivity.ended => 'ended',
                           }}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            color: tab.activity.value == SessionActivity.needsInput ? c.warning : c.text,
+                            color: activity == SessionActivity.needsInput ? c.warning : c.text,
                             fontSize: 12,
                           ),
-                        ),
+                        )),
                       ]),
                       const SizedBox(height: 4),
                     ],
@@ -347,11 +377,7 @@ class _ProjectCardState extends State<_ProjectCard> {
                   ],
                 ),
               ),
-              IconButton(
-                tooltip: 'Project actions',
-                icon: Icon(AppIcons.moreVert, color: c.textMuted),
-                onPressed: () => showProjectActions(context, p),
-              ),
+              MoreButton(tooltip: 'Project actions', onPressed: () => showProjectActions(context, p)),
             ],
           ),
         ),

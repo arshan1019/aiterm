@@ -1,5 +1,7 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import '../app/theme.dart';
+import '../platform/android_env.dart';
 
 /// A block of Markdown, as agents write it.
 sealed class MdBlock {
@@ -34,6 +36,29 @@ class MdCode extends MdBlock {
 class MdQuote extends MdBlock {
   const MdQuote(this.text);
   final String text;
+}
+
+/// A table: its header cells, then its rows (as many cells each).
+class MdTable extends MdBlock {
+  const MdTable(this.header, this.rows);
+  final List<String> header;
+  final List<List<String>> rows;
+}
+
+/// A line across ("---").
+class MdRule extends MdBlock {
+  const MdRule();
+}
+
+final _rule = RegExp(r'^\s*([-*_])(\s*\1){2,}\s*$');
+final _tableRule = RegExp(r'^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$');
+
+/// A table row's cells ("\|" is a bar inside one).
+List<String> _cells(String line) {
+  var row = line.trim();
+  if (row.startsWith('|')) row = row.substring(1);
+  if (row.endsWith('|') && !row.endsWith(r'\|')) row = row.substring(0, row.length - 1);
+  return [for (final cell in row.split(RegExp(r'(?<!\\)\|'))) cell.trim().replaceAll(r'\|', '|')];
 }
 
 final _item = RegExp(r'^(\s*)([-*+]|\d+[.)])\s+(.*)$');
@@ -78,8 +103,27 @@ List<MdBlock> parseMarkdown(String source) {
       blocks.add(MdCode(code.join('\n'), language.isEmpty ? null : language));
       continue;
     }
+    if (line.contains('|') && i + 1 < lines.length && lines[i + 1].contains('-') && _tableRule.hasMatch(lines[i + 1])) {
+      final header = _cells(line);
+      if (_cells(lines[i + 1]).length == header.length) {
+        flush();
+        final rows = <List<String>>[];
+        i += 2;
+        while (i < lines.length && lines[i].trim().isNotEmpty && lines[i].contains('|')) {
+          final cells = _cells(lines[i]);
+          rows.add([for (var x = 0; x < header.length; x++) x < cells.length ? cells[x] : '']);
+          i++;
+        }
+        i--;
+        blocks.add(MdTable(header, rows));
+        continue;
+      }
+    }
     if (line.trim().isEmpty) {
       flush();
+    } else if (_rule.hasMatch(line)) {
+      flush();
+      blocks.add(const MdRule());
     } else if (_heading.firstMatch(line) case final h?) {
       flush();
       blocks.add(MdHeading(h.group(1)!.length, h.group(2)!.trim()));
@@ -101,20 +145,35 @@ List<MdBlock> parseMarkdown(String source) {
   return blocks;
 }
 
-final _inline = RegExp(r'`([^`]+)`|\*\*(.+?)\*\*|__(.+?)__|(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])');
+final _inline = RegExp(r'`([^`]+)`|\[([^\]\n]+)\]\(([^()\s]*(?:\([^()\s]*\)[^()\s]*)*)(?:\s+"[^"]*")?\)|\*\*(.+?)\*\*|__(.+?)__|(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])');
 
-/// Inline Markdown as spans: `code` in mono, **bold**, *italic*.
-List<InlineSpan> markdownSpans(String text, AppColors c, {TextStyle? base}) {
+/// Inline Markdown as spans: `code` in mono, **bold**, *italic*, and
+/// [links](url): web ones in the accent, made tappable by [onLink]; ones to
+/// a file show just their text.
+List<InlineSpan> markdownSpans(String text, AppColors c, {TextStyle? base, GestureRecognizer Function(String url)? onLink}) {
+  List<InlineSpan> inside(String text) => markdownSpans(text, c, base: base, onLink: onLink);
   final spans = <InlineSpan>[];
   var at = 0;
   for (final m in _inline.allMatches(text)) {
     if (m.start > at) spans.add(TextSpan(text: text.substring(at, m.start)));
     if (m.group(1) != null) {
       spans.add(TextSpan(text: m.group(1), style: codeStyle(c.text, size: (base?.fontSize ?? 15) - 1).copyWith(backgroundColor: c.surfaceAlt)));
-    } else if (m.group(2) != null || m.group(3) != null) {
-      spans.add(TextSpan(text: m.group(2) ?? m.group(3), style: const TextStyle(fontWeight: FontWeight.w600)));
+    } else if (m.group(2) case final label?) {
+      final url = m.group(3)!;
+      if (url.startsWith('http://') || url.startsWith('https://')) {
+        // A recognizer covers only its own span's text: the label, plain.
+        spans.add(TextSpan(
+          text: label.replaceAll(RegExp(r'[`*]'), ''),
+          style: TextStyle(color: c.accent, decoration: TextDecoration.underline, decorationColor: c.accent),
+          recognizer: onLink?.call(url),
+        ));
+      } else {
+        spans.addAll(inside(label));
+      }
+    } else if (m.group(4) ?? m.group(5) case final bold?) {
+      spans.add(TextSpan(children: inside(bold), style: const TextStyle(fontWeight: FontWeight.w600)));
     } else {
-      spans.add(TextSpan(text: m.group(4), style: const TextStyle(fontStyle: FontStyle.italic)));
+      spans.add(TextSpan(children: inside(m.group(6)!), style: const TextStyle(fontStyle: FontStyle.italic)));
     }
     at = m.end;
   }
@@ -153,12 +212,26 @@ class _MarkdownViewState extends State<MarkdownView> {
     if (old.color != widget.color) _built = {};
   }
 
+  /// Links' recognizers, by url (one each, however often a block rebuilds).
+  final _links = <String, TapGestureRecognizer>{};
+
+  TapGestureRecognizer _link(String url) =>
+      _links[url] ??= TapGestureRecognizer()..onTap = () => AndroidEnv.openUrl(url).ignore();
+
+  @override
+  void dispose() {
+    for (final link in _links.values) {
+      link.dispose();
+    }
+    super.dispose();
+  }
+
   Widget _block(MdBlock b, double top) {
     final c = context.colors;
     final theme = Theme.of(context).textTheme;
     final color = widget.color;
     final body = theme.bodyLarge!.copyWith(color: color ?? c.text);
-    Widget rich(String text, TextStyle style) => Text.rich(TextSpan(style: style, children: markdownSpans(text, c, base: style)));
+    Widget rich(String text, TextStyle style) => Text.rich(TextSpan(style: style, children: markdownSpans(text, c, base: style, onLink: _link)));
     return Padding(
       padding: EdgeInsets.only(top: top),
       child: switch (b) {
@@ -181,6 +254,39 @@ class _MarkdownViewState extends State<MarkdownView> {
             child: rich(text, body.copyWith(color: c.textMuted)),
           ),
         MdCode(:final code) => CodeBox(code),
+        MdRule() => Divider(height: 1, thickness: 1, color: c.border),
+        // As wide as it needs, scrolling sideways like code; long cells wrap.
+        MdTable(:final header, :final rows) => SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Table(
+              defaultColumnWidth: const IntrinsicColumnWidth(),
+              border: TableBorder(
+                horizontalInside: BorderSide(color: c.border),
+                bottom: BorderSide(color: c.border),
+              ),
+              children: [
+                for (final (i, row) in [header, ...rows].indexed)
+                  TableRow(
+                    children: [
+                      for (final cell in row)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(0, 8, 16, 8),
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 220),
+                            child: rich(
+                              cell,
+                              theme.bodyMedium!.copyWith(
+                                color: color ?? c.text,
+                                fontWeight: i == 0 ? FontWeight.w600 : null,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
       },
     );
   }
@@ -191,6 +297,8 @@ class _MarkdownViewState extends State<MarkdownView> {
         MdItem(:final marker, :final text, :final indent) => 'i$indent$marker $text',
         MdQuote(:final text) => 'q$text',
         MdCode(:final code) => 'c$code',
+        MdRule() => 'r',
+        MdTable(:final header, :final rows) => 't${[header, ...rows].map((r) => r.join('|')).join('\n')}',
       };
 
   @override

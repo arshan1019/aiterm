@@ -20,6 +20,9 @@ class DiffScreen extends StatefulWidget {
 class _DiffScreenState extends State<DiffScreen> {
   late final Future<FileDiff> _diff = widget.repo.diff(widget.change.path, staged: widget.staged);
 
+  final _selection = GlobalKey<SelectionAreaState>();
+  var _selected = false;
+
   Future<void> _toggle() async {
     final repo = widget.repo, path = widget.change.path;
     final ok = await runGit(context, () => widget.staged ? repo.unstage([path]) : repo.stage([path]), repo: repo);
@@ -31,7 +34,17 @@ class _DiffScreenState extends State<DiffScreen> {
     final c = context.colors;
     final path = widget.change.path;
     final slash = path.lastIndexOf('/');
-    return Scaffold(
+    // Back closes a selection first, then the page.
+    return PopScope(
+      canPop: !_selected,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        _selection.currentState?.selectableRegion
+          ?..hideToolbar()
+          ..clearSelection();
+        setState(() => _selected = false);
+      },
+      child: Scaffold(
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -58,6 +71,14 @@ class _DiffScreenState extends State<DiffScreen> {
           if (d == null) return const SizedBox.expand();
           if (d.binary) return _note(context, 'Binary file changed');
           if (d.hunks.isEmpty) return _note(context, 'No text changes (mode or rename only)');
+          // Wide enough for the longest line number, at the text size.
+          final longest = [for (final h in d.hunks) for (final l in h.lines) ...[l.oldLine ?? 0, l.newLine ?? 0]]
+              .fold(0, (a, b) => a > b ? a : b);
+          final gutter = (TextPainter(
+            text: TextSpan(text: '$longest', style: codeStyle(c.textMuted, size: 11)),
+            textDirection: TextDirection.ltr,
+            textScaler: MediaQuery.textScalerOf(context),
+          )..layout()).width.ceilToDouble() + 4;
           final rows = <Object>[for (final h in d.hunks) ...[h, ...h.lines]];
           return Column(
             children: [
@@ -73,12 +94,17 @@ class _DiffScreenState extends State<DiffScreen> {
               ),
               Expanded(
                 child: SelectionArea(
+                  key: _selection,
+                  onSelectionChanged: (s) {
+                    final selected = s?.plainText.isNotEmpty ?? false;
+                    if (selected != _selected) setState(() => _selected = selected);
+                  },
                   child: ListView.builder(
                     padding: const EdgeInsets.only(bottom: 24),
                     itemCount: rows.length,
                     itemBuilder: (context, i) => switch (rows[i]) {
                       DiffHunk h => _HunkHeader(header: h.header),
-                      DiffLine l => _Line(line: l),
+                      DiffLine l => _Line(line: l, gutter: gutter < 30 ? 30 : gutter),
                       _ => const SizedBox.shrink(),
                     },
                   ),
@@ -87,6 +113,7 @@ class _DiffScreenState extends State<DiffScreen> {
             ],
           );
         },
+      ),
       ),
     );
   }
@@ -112,8 +139,11 @@ class _HunkHeader extends StatelessWidget {
 }
 
 class _Line extends StatelessWidget {
-  const _Line({required this.line});
+  const _Line({required this.line, required this.gutter});
   final DiffLine line;
+
+  /// The width of each line-number column.
+  final double gutter;
 
   @override
   Widget build(BuildContext context) {
@@ -123,15 +153,15 @@ class _Line extends StatelessWidget {
       DiffLineKind.removed => (c.diffRemoved, '−', c.danger),
       DiffLineKind.context => (null, ' ', c.textMuted),
     };
-    final gutter = codeStyle(c.textMuted, size: 11);
+    final numbers = codeStyle(c.textMuted, size: 11);
     return Container(
       color: bg,
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(width: 30, child: Text('${line.oldLine ?? ''}', textAlign: TextAlign.right, style: gutter)),
-          SizedBox(width: 30, child: Text('${line.newLine ?? ''}', textAlign: TextAlign.right, style: gutter)),
+          SizedBox(width: gutter, child: Text('${line.oldLine ?? ''}', textAlign: TextAlign.right, style: numbers)),
+          SizedBox(width: gutter, child: Text('${line.newLine ?? ''}', textAlign: TextAlign.right, style: numbers)),
           SizedBox(
             width: 16,
             child: Text(sign, textAlign: TextAlign.center, style: codeStyle(signColor, size: 12)),

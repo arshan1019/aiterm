@@ -538,6 +538,80 @@ void main() {
     expect(sessions.saved['claude:/root/app'], isNot('old'));
   });
 
+  test('a message typed while a past session replays stays last, on its own', () async {
+    sessions.saved['claude:/root/app'] = 'old';
+    final go = Completer<void>();
+    final agent = FakeAgent((a, method, p) async {
+      if (method == 'initialize') return init(loadSession: true);
+      if (method == 'session/load') {
+        await go.future;
+        a.update('old', {'sessionUpdate': 'user_message_chunk', 'content': {'type': 'text', 'text': 'Earlier'}});
+        a.update('old', {'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': 'Sure.'}});
+        a.update('old', {'sessionUpdate': 'tool_call', 'toolCallId': 't', 'title': 'Killed mid-way', 'status': 'in_progress'});
+        return claudeOptions;
+      }
+      if (method == 'session/prompt') return {'stopReason': 'end_turn'};
+      return null;
+    });
+    final chat = AgentChat(
+      agent: AcpAgent.of('claude')!,
+      name: 'Claude Code',
+      cwd: '/root/app',
+      start: (a, cwd) async => agent,
+      prepare: (a, onOutput) async => null,
+      sessions: sessions,
+    );
+    final started = chat.start();
+    await chat.send('New question');
+    go.complete();
+    await started;
+    await pumpEventQueue();
+    expect([for (final e in chat.entries.whereType<UserEntry>()) e.text], ['Earlier', 'New question']);
+    expect(chat.entries.last, isA<UserEntry>());
+    expect(chat.entries.whereType<ToolEntry>().single.status, ToolStatus.failed, reason: 'nothing is running it');
+    chat.dispose();
+  });
+
+  test('an agent that stops can be started again on the same session, shown once', () async {
+    final agents = <FakeAgent>[];
+    FakeAgent make() {
+      final a = FakeAgent((a, method, p) async {
+        if (method == 'initialize') return init(loadSession: true);
+        if (method == 'session/new') return claudeOptions;
+        if (method == 'session/load') {
+          a.update('s1', {'sessionUpdate': 'user_message_chunk', 'content': {'type': 'text', 'text': 'Hi'}});
+          return claudeOptions;
+        }
+        if (method == 'session/prompt') return {'stopReason': 'end_turn'};
+        return null;
+      });
+      agents.add(a);
+      return a;
+    }
+
+    final chat = AgentChat(
+      agent: AcpAgent.of('claude')!,
+      name: 'Claude Code 2',
+      cwd: '/root/app',
+      start: (a, cwd) async => make(),
+      prepare: (a, onOutput) async => null,
+      sessions: MemorySessions(),
+      remembers: false,
+    );
+    await chat.start();
+    await chat.send('Hi');
+    agents.last.exit(137);
+    await pumpEventQueue();
+    expect(chat.state, ChatState.failed);
+    expect(chat.busy, isFalse);
+    await chat.start();
+    expect(chat.state, ChatState.ready);
+    expect(agents, hasLength(2));
+    expect(agents.last.sentMethod('session/load'), isTrue);
+    expect(chat.entries.whereType<UserEntry>(), hasLength(1));
+    chat.dispose();
+  });
+
   test('an agent that exits, or an adapter that will not install, fails with the reason', () async {
     final agent = FakeAgent((a, method, p) => switch (method) {
           'initialize' => init(),

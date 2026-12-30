@@ -4,6 +4,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../app/services.dart';
 import '../app/theme.dart';
 import '../files/file_system_service.dart';
+import '../files/unreadable_file.dart';
 import '../phone/phone_files.dart';
 import '../shared/form.dart';
 import 'language_servers.dart';
@@ -34,6 +35,7 @@ class _EditorScreenState extends State<EditorScreen> {
   bool _dirty = false;
   bool _ready = false;
   bool _opened = false;
+  bool _unreadable = false;
 
   LanguageServer? _server;
   _Server _serverState = _Server.none;
@@ -87,7 +89,8 @@ class _EditorScreenState extends State<EditorScreen> {
     try {
       text = await widget.fs.readText(_path);
     } catch (_) {
-      text = '';
+      if (mounted) setState(() => _unreadable = true);
+      return;
     }
     _text = text;
     _server = _guestPath == null ? null : serverFor(_path);
@@ -240,7 +243,7 @@ class _EditorScreenState extends State<EditorScreen> {
       child: Scaffold(
         appBar: AppBar(
           title: Text(widget.entry.name, overflow: TextOverflow.ellipsis),
-          actions: [
+          actions: _unreadable ? null : [
             IconButton(tooltip: 'Undo', icon: const Icon(AppIcons.undo), onPressed: () => _js('aiterm.undo()')),
             IconButton(tooltip: 'Redo', icon: const Icon(AppIcons.redo), onPressed: () => _js('aiterm.redo()')),
             IconButton(tooltip: 'Find', icon: const Icon(AppIcons.search), onPressed: () => _js('aiterm.search()')),
@@ -251,7 +254,7 @@ class _EditorScreenState extends State<EditorScreen> {
             ),
           ],
         ),
-        body: Column(
+        body: _unreadable ? UnreadableFile(widget.entry.name) : Column(
           children: [
             Expanded(child: WebViewWidget(controller: _web)),
             _serverBar(context),

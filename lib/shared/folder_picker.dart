@@ -28,6 +28,9 @@ class _FolderPickerState extends State<_FolderPicker> {
   List<String> _folders = [];
   bool _loaded = false;
 
+  /// Folders gone through; back returns through them, as in Files.
+  final _back = <String>[];
+
   @override
   void initState() {
     super.initState();
@@ -35,6 +38,7 @@ class _FolderPickerState extends State<_FolderPicker> {
   }
 
   Future<void> _list() async {
+    final guest = _guest;
     final names = <String>[];
     try {
       await for (final e in Directory(_linux.hostPath(_guest)).list(followLinks: false)) {
@@ -47,7 +51,7 @@ class _FolderPickerState extends State<_FolderPicker> {
       // unreadable: show it as empty
     }
     names.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
-    if (mounted) {
+    if (mounted && guest == _guest) {
       setState(() {
         _folders = names;
         _loaded = true;
@@ -55,8 +59,9 @@ class _FolderPickerState extends State<_FolderPicker> {
     }
   }
 
-  void _go(String guest) {
+  void _go(String guest, {bool back = false}) {
     setState(() {
+      if (!back) _back.add(_guest);
       _guest = guest;
       _loaded = false;
     });
@@ -69,7 +74,8 @@ class _FolderPickerState extends State<_FolderPicker> {
   }
 
   Future<void> _newFolder() async {
-    final name = await showNameDialog(context, title: 'New folder', action: 'Create', hint: 'name');
+    final name = await showNameDialog(context, title: 'New folder', action: 'Create', hint: 'name',
+        problem: (name) => _folders.contains(name) ? '“$name” already exists' : null);
     if (name == null) return;
     final guest = _guest == '/' ? '/$name' : '$_guest/$name';
     await Directory(_linux.hostPath(guest)).create(recursive: true);
@@ -80,9 +86,9 @@ class _FolderPickerState extends State<_FolderPicker> {
   Widget build(BuildContext context) {
     final c = context.colors;
     return PopScope(
-      canPop: _guest == '/' || _guest == (widget.start ?? '/root'),
+      canPop: _back.isEmpty,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _go(_parent);
+        if (!didPop) _go(_back.removeLast(), back: true);
       },
       child: Scaffold(
         appBar: AppBar(

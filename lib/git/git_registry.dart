@@ -7,16 +7,15 @@ class GitRegistry {
   GitRegistry(this.runner);
 
   final GitRunner runner;
-  final _roots = <String, String?>{};
+  final _roots = <String, String>{};
   final _repos = <String, GitRepo>{};
 
   /// The repository root containing [folder], or null if it isn't in one.
   Future<String?> rootFor(String folder) async {
-    if (_roots.containsKey(folder)) return _roots[folder];
+    if (_roots[folder] case final root?) return root;
     final r = await runner.run(folder, ['rev-parse', '--show-toplevel']);
-    final root = r.ok ? r.stdout.trim() : null;
-    _roots[folder] = root;
-    return root;
+    // "Not a repository" isn't kept: an agent may run `git init` any time.
+    return r.ok ? _roots[folder] = r.stdout.trim() : null;
   }
 
   Future<GitRepo?> repoFor(String folder) async {

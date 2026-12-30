@@ -141,7 +141,9 @@ class AppServices {
 
   /// Agent chats as blocks (ACP), when Settings turns them on: any number
   /// per agent per project, sharing one agent process.
-  late AgentChats chats = AgentChats(
+  AgentChats get chats => _chats;
+  set chats(AgentChats chats) => _chats = _watchChats(chats); // tests swap in fakes
+  late AgentChats _chats = _watchChats(AgentChats(
     File('${paths.filesDir}/agent_sessions.json'),
     host: (agent, cwd) => AcpHost(
       agent: AcpAgent.of(agent)!,
@@ -165,7 +167,11 @@ class AppServices {
         attachmentsDir: attachmentsDir,
       );
     },
-  );
+  ));
+
+  AgentChats _watchChats(AgentChats chats) => chats
+    ..onWorked = ((cwd) => git.touched(cwd))
+    ..addListener(_updatePresence);
 
   bool _openAsBlocks(AgentRecipe agent, String? cwd) {
     if (cwd == null || linux.usesAndroidShell || !settings.blocksFor(agent.id) || AcpAgent.of(agent.id) == null) {
@@ -192,7 +198,9 @@ class AppServices {
   /// project's while its agent tab shows. Null when no terminal shows.
   TerminalSession? get shownSession {
     if (navigation.shownProject case final p?) {
-      return navigation.workspaceTab == WorkspaceTab.agent ? tabs.activeIn(p.path) : null;
+      // Behind the blocks, a terminal runs unseen.
+      final terminals = chats.viewOf(p.path) == AgentView.terminal || chats.inProject(p.path).isEmpty;
+      return navigation.workspaceTab == WorkspaceTab.agent && terminals ? tabs.activeIn(p.path) : null;
     }
     return navigation.atTabs && navigation.tab == AppTab.terminal ? tabs.activeIn(null) : null;
   }
@@ -209,6 +217,7 @@ class AppServices {
   void showSession(TerminalSession? session) {
     final project = session == null ? null : projectOf(session);
     if (project != null) {
+      chats.show(project.path, AgentView.terminal); // in front of its blocks
       showProject(project, tab: WorkspaceTab.agent);
     } else {
       navigation.open(AppTab.terminal);

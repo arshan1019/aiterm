@@ -135,8 +135,18 @@ class _GitHubReposScreenState extends State<GitHubReposScreen> {
                     backgroundColor: c.surface,
                     child: ListView.builder(
                       physics: const AlwaysScrollableScrollPhysics(),
-                      itemCount: shown.length,
+                      itemCount: repos != null && shown.isEmpty ? 1 : shown.length,
                       itemBuilder: (context, i) {
+                        if (shown.isEmpty) {
+                          return Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Text(
+                              repos!.isEmpty ? 'No repositories yet' : 'No repositories match',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: c.textMuted),
+                            ),
+                          );
+                        }
                         final r = shown[i];
                         final added = _s.projectService.repositoryProject(r.name) != null;
                         return ListTile(

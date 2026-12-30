@@ -170,12 +170,12 @@ Changes from today: F10 and F12. Failures become inline cards at the commit bar 
 ```mermaid
 flowchart LR
     T["Terminal tab"] --> NT["+ New tab · raw shell"]
-    T --> TM["Tab ⋮: Pin · Rename · Git changes here · Close"]
+    T --> TM["Tab menu: Git changes · Pin · Rename · Close"]
     F["Files tab"] --> LP{"Linux · Phone"}
     LP --> CP["Copy / Move between them"]
     F --> FM["Folder ⋮: Open terminal · Open in agent<br/>(becomes a recent project) · Git changes"]
     ST["Settings"] --> GHs["GitHub · SSH keys · Add to GitHub"]
-    ST --> KA["Keep alive status"]
+    ST --> KA["Keep agents running"]
     ST --> AD["Advanced: Android shell · Backup / Restore · Agents"]
 ```
 
@@ -226,7 +226,7 @@ flowchart TB
   P -->|"Agents"| AG["Agents page"]
   F -->|"Open as project / Open in agent"| A
   P -->|"Import from phone (copied into Linux)"| A
-  T -->|"Git changes here"| G["Git page (folder outside projects)"]
+  T -->|"Git changes"| G["Git page (folder outside projects)"]
 ```
 
 * = where that level opens. The workspace is the only place a project's sessions, changes, files and preview appear; the Terminal tab keeps shells that aren't in a project, Files the whole of Linux and the phone.
@@ -294,7 +294,7 @@ The single most important action per screen, and what is demoted.
 | **Terminal tab** | Shells outside projects | ✦ assistant, review notice | Project sessions (they live in their workspace) |
 | **Git view** | Commit & push (with Suggest message) | File diffs, branch, sync | Error snackbars → inline cards |
 | **Files** | Browse / open | ⋮ actions, Linux/Phone, paste bar | Nothing |
-| **Settings** | GitHub, Keep alive | SSH keys, Appearance | Android shell, Backup → Advanced |
+| **Settings** | GitHub, Keep agents running | SSH keys, Appearance | Android shell, Backup → Advanced |
 
 ## 9. Implementation plan
 

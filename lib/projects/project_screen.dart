@@ -13,6 +13,7 @@ import '../preview/preview_screen.dart';
 import '../shared/action_sheet.dart';
 import '../shared/fade_indexed_stack.dart';
 import '../shared/format.dart';
+import '../shared/more_button.dart';
 import '../shared/bottom_tabs.dart';
 import '../terminal/terminal_deck.dart';
 import '../terminal/terminal_session.dart';
@@ -219,7 +220,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                 ],
               ),
               actions: [
-                IconButton(tooltip: 'Project actions', icon: const Icon(AppIcons.moreVert), onPressed: () => showProjectActions(context, p, showOpen: false)),
+                MoreButton(tooltip: 'Project actions', onPressed: () => showProjectActions(context, p, showOpen: false)),
               ],
             ),
             bottomNavigationBar: BottomTabs(

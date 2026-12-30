@@ -54,7 +54,7 @@ Settings → Agent settings → **Blocks** shows an agent's work as native block
   - The plan with progress. Thinking, when turned on.
 - **Permission requests** stay pinned above the message box as a compact card: the action, then the agent's choices as one list of rows in its own order (its preferred choice emphasised, declines in red; some of Claude's safety checks deliberately lead with No). What it would do (the diff, the plan, the command) shows in the tool's own block just above, opened while it waits. The card takes at most 45% of the space the view really has, and the keyboard closes when it appears.
 - **Questions:** Claude's AskUserQuestion arrives as an ACP form (aiterm advertises `elicitation.form`). Its options are tappable rows, with an optional "Other" box and Skip; a single pick-one question answers on tap.
-- **Chat tabs:** the project's chats sit in a tab strip like the terminal's: a dot shows working (accent) or waiting for you (amber), × closes the active one, and tapping it (or long-pressing any) opens its menu (Clear chat, Open in terminal, Close). History and + sit at the end.
+- **Chat tabs:** the project's chats sit in a tab strip like the terminal's: a dot shows working (accent) or waiting for you (amber), × closes the active one, and tapping it (or long-pressing any) opens its menu (Open in terminal, Clear chat, Close). History and + sit at the end.
 - **Several chats per agent in a project** ("Claude Code", "Claude Code 2", …), from + → New Claude Code chat. They share one adapter process (ACP multiplexes sessions), so another chat costs a session, not another Node process. The first chat resumes the remembered session; the others start fresh.
 - **History** (the clock icon, top right of the chat bar) lists the project's past chats by title, newest first, grouped by date as in Chrome (Today, Yesterday, Previous 7 days, then months), with search once the list is long. Tapping one opens it as blocks in that agent, replaying it with `session/load`, or goes to it if it's already open. The list comes from the agent's `session/list`; listing alone doesn't leave the agent running.
 - **The agent's mode and model** sit in the message box's control row. The last choice of each is remembered per agent.
@@ -65,6 +65,7 @@ Settings → Agent settings → **Blocks** shows an agent's work as native block
 - **Attachments:** files are copied to `~/.cache/aiterm/attachments`, which is granted to the session. Images go inline (scaled below the API cap); other files go as links.
 - **A thinking orb** shows while the agent works. Its motion and label follow the activity: Thinking, Reading, Editing, Running or Writing.
 - **New chat** reuses the running adapter, so it's near-instant. Sessions resume after a restart where the agent supports it.
+- **When the agent stops** (it exits, or Android ends it), a card above the message box says why, with Retry (the same session, where the agent supports it) and Open in terminal. What you were typing stays.
 - **Scrolling stays smooth while replies stream:** replies are parsed once, the rows you're reading hold still, and an arrow returns you to the latest.
 - **Terminal alongside:** when a project has both blocks and terminals, the Agent tab switches between them, and both keep running.
 - **Verification:** the client was tested live against the real Claude adapter. Codex and Gemini follow the same protocol but haven't been tested live yet.
@@ -112,7 +113,7 @@ Settings → Agent settings → **Blocks** shows an agent's work as native block
 | Environment | Linux status |
 | Agent settings | AI agents page, Blocks, Blocks per agent, Show thinking |
 | GitHub | Sign in or out, commit name and email |
-| Keep sessions alive | The keep-alive checklist |
+| Keep agents running | The keep-alive checklist |
 | SSH keys | Create, copy, add to GitHub, delete |
 | Backup | Back up and restore |
 

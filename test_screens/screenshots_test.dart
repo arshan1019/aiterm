@@ -155,7 +155,7 @@ void main() {
     await shot(tester, '24-project-actions');
     await tester.tapAt(const Offset(200, 100));
     await settle(tester);
-    await tester.tap(find.byType(FloatingActionButton));
+    await tester.tap(find.text('Add project'));
     await settle(tester);
     await shot(tester, '05-add-project-sheet');
     await tester.tap(find.text('Clone repository'));
@@ -230,6 +230,11 @@ void main() {
     await shot(tester, '22-files-add-menu');
     await tester.tapAt(const Offset(20, 300));
     await settle(tester);
+    await tester.tap(find.byTooltip('Actions').hitTestable().first);
+    await settle(tester);
+    await tester.tap(find.text('Copy'));
+    await settle(tester);
+    await shot(tester, '49-files-paste-bar');
     await tester.tap(find.text('Phone'));
     await settle(tester);
     await shot(tester, '23-phone-choose');
@@ -270,12 +275,13 @@ void main() {
   testWidgets('blocks', (tester) async {
     final s = await boot(tester);
     late AgentChats chats;
+    late FakeAgent claude;
     chats = AgentChats(
       File('${dir.path}/agent_sessions.json'),
       host: (id, cwd) => AcpHost(
         agent: AcpAgent.of(id)!,
         cwd: cwd,
-        start: (a, cwd) async => _claude(),
+        start: (a, cwd) async => claude = _claude(),
         prepare: (a, o) async => null,
       ),
       chat: (id, cwd, host, number) => AgentChat(
@@ -301,6 +307,16 @@ void main() {
     await tester.tap(find.text('Allow'));
     await settle(tester);
     await shot(tester, '34-blocks-turn');
+    await tester.tap(find.text('Claude Code').hitTestable());
+    await settle(tester);
+    await shot(tester, '46-menu-chat-tab');
+    await tester.tap(find.byTooltip('Close').hitTestable());
+    await settle(tester);
+    await tester.longPress(find.text('flutter test'));
+    await settle(tester);
+    await shot(tester, '47-menu-tool');
+    await tester.tap(find.byTooltip('Close').hitTestable());
+    await settle(tester);
     s.settings.theme = ThemeChoice.light;
     await settle(tester);
     await shot(tester, '35-blocks-light');
@@ -308,6 +324,40 @@ void main() {
     await tester.tap(find.byTooltip('History'));
     await settle(tester);
     await shot(tester, '39-history');
+    await tester.pageBack();
+    await settle(tester);
+    claude.exit(137);
+    await settle(tester);
+    await shot(tester, '48-blocks-stopped');
+  });
+
+  // Every ⋮ menu, side by side: same order, same wording, same red.
+  testWidgets('menus', (tester) async {
+    final s = await boot(tester);
+    var n = 40;
+    Future<void> menu(Finder button, String name) async {
+      await tester.tap(button);
+      await settle(tester);
+      await shot(tester, '${n++}-menu-$name');
+      await tester.tap(find.byTooltip('Close').hitTestable());
+      await settle(tester);
+    }
+
+    s.navigation.open(AppTab.files);
+    await settle(tester);
+    await menu(find.byTooltip('Folder actions').hitTestable(), 'folder');
+    await menu(find.byTooltip('Actions').hitTestable().first, 'file');
+    s.navigation.open(AppTab.terminal);
+    await settle(tester);
+    await menu(find.text('shell').hitTestable(), 'terminal-tab');
+    s.navigation.open(AppTab.projects);
+    await settle(tester);
+    await tester.tap(find.text('Weather app'));
+    await settle(tester);
+    await menu(find.byTooltip('Project actions').hitTestable(), 'project-open');
+    s.navigation.openWorkspaceTab(WorkspaceTab.changes);
+    await settle(tester);
+    await menu(find.byTooltip('Actions').hitTestable().first, 'change');
   });
 
   testWidgets('high contrast', (tester) async {

@@ -79,6 +79,7 @@ Future<void> _delete(BuildContext context, Project p) async {
   for (final t in s.tabs.inScope(p.path)) {
     s.tabs.close(t);
   }
+  s.chats.forget(p.path);
   await s.projects.remove(p);
   try {
     await Directory(s.linux.hostPath(p.path)).delete(recursive: true);

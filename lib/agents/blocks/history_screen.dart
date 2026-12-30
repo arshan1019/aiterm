@@ -166,7 +166,7 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
                   color: c.danger,
                   title: 'Couldn\'t load the history',
                   detail: '${snap.error}',
-                  action: TextButton(onPressed: _reload, child: const Text('Try again')),
+                  action: TextButton(onPressed: _reload, child: const Text('Retry')),
                 )
               else if (chats == null)
                 _Inline(icon: AppIcons.history, color: c.textMuted, title: '$name keeps no history here')

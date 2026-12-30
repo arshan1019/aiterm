@@ -54,30 +54,23 @@ class _ToolsDialogState extends State<_ToolsDialog> {
       listenable: widget.tools,
       builder: (context, _) {
         final failed = widget.tools.status == ToolsStatus.failed;
-        return AlertDialog(
-          title: Text(failed ? 'Couldn\'t install git' : 'Setting up git', style: const TextStyle(fontSize: 16)),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                failed
-                    ? widget.tools.error ?? 'Check your connection and try again.'
-                    : 'Installing git and GitHub\'s CLI in Linux. This happens once.',
-                style: TextStyle(color: failed ? c.danger : c.textMuted, fontSize: 13, height: 1.4),
-              ),
-              if (!failed) ...[
-                const SizedBox(height: 16),
-                const LinearProgressIndicator(minHeight: 3),
-              ],
-            ],
-          ),
-          actions: failed
-              ? [
-                  TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Close')),
-                  TextButton(onPressed: _install, child: const Text('Retry')),
-                ]
-              : null,
+        if (!failed) {
+          return const AppDialog(
+            title: 'Setting up git',
+            message: 'Installing git and GitHub\'s CLI in Linux. This happens once.',
+            fields: [LinearProgressIndicator(minHeight: 3)],
+          );
+        }
+        return AppDialog(
+          title: 'Couldn\'t install git',
+          fields: [
+            Text(
+              widget.tools.error ?? 'Check your connection and try again.',
+              style: TextStyle(color: c.danger, fontSize: 13, height: 1.4),
+            ),
+          ],
+          action: 'Retry',
+          onAction: _install,
         );
       },
     );
@@ -193,7 +186,7 @@ class _SignInSheetState extends State<_SignInSheet> {
                     SignInFailed(:final message) => [
                         Text(message, style: TextStyle(color: c.danger, fontSize: 13, height: 1.4)),
                         const SizedBox(height: 12),
-                        FilledButton(onPressed: widget.auth.signIn, child: const Text('Try again')),
+                        FilledButton(onPressed: widget.auth.signIn, child: const Text('Retry')),
                       ],
                     _ => [
                         Text('Connecting to GitHub…', style: TextStyle(color: c.textMuted, fontSize: 13)),
@@ -300,12 +293,22 @@ class GitOutcome {
   final VoidCallback? onAction;
 }
 
+typedef OutcomeHandler = void Function(GitOutcome outcome);
+
+/// Shows [outcome] where the screen keeps results ([to]), else a snackbar.
+void reportOutcome(BuildContext context, OutcomeHandler? to, GitOutcome outcome) => to != null
+    ? to(outcome)
+    : ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(outcome.message),
+        action: outcome.action == null ? null : SnackBarAction(label: outcome.action!, onPressed: outcome.onAction ?? () {}),
+      ));
+
 /// Runs a git [action]; when it fails, offers the fix (set identity, sign
 /// in, install git, pull first) and retries once fixed. True on success.
 /// The result ([done] on success, the error otherwise) goes to [onOutcome]
 /// if given, else a snackbar.
 Future<bool> runGit(BuildContext context, Future<void> Function() action,
-    {GitRepo? repo, String? done, void Function(GitOutcome outcome)? onOutcome}) async {
+    {GitRepo? repo, String? done, OutcomeHandler? onOutcome}) async {
   final messenger = ScaffoldMessenger.of(context);
   void show(GitOutcome o) {
     if (onOutcome != null) return onOutcome(o);
@@ -321,6 +324,7 @@ Future<bool> runGit(BuildContext context, Future<void> Function() action,
     return true;
   } on GitError catch (e) {
     if (!context.mounted) return false;
+    var refused = false;
     Future<bool> fix() async {
       switch (e.kind) {
         case GitErrorKind.identity:
@@ -328,6 +332,15 @@ Future<bool> runGit(BuildContext context, Future<void> Function() action,
         case GitErrorKind.notInstalled:
           return ensureGitTools(context);
         case GitErrorKind.auth:
+          // Signed in already: signing in again changes nothing (no access,
+          // or an SSH key the host doesn't know). Unless it has expired.
+          final github = context.services.github;
+          if (github.user != null) await github.refresh();
+          if (!context.mounted) return false;
+          if (github.user != null) {
+            refused = true;
+            return false;
+          }
           if (!await _confirm(context, 'Sign in to sync', e.message, 'Sign in') || !context.mounted) return false;
           return signInToGitHub(context);
         default:
@@ -338,12 +351,14 @@ Future<bool> runGit(BuildContext context, Future<void> Function() action,
     final fixed = await fix();
     if (fixed && context.mounted) return runGit(context, action, repo: repo, done: done, onOutcome: onOutcome);
     if (!context.mounted || e.kind == GitErrorKind.identity || e.kind == GitErrorKind.notInstalled) return false;
-    if (e.kind == GitErrorKind.auth) return false;
+    if (e.kind == GitErrorKind.auth && !refused) return false;
     show(e.kind == GitErrorKind.pullFirst && repo != null
         ? GitOutcome(e.message, isError: true, action: 'Pull', onAction: () {
             if (context.mounted) runGit(context, repo.pull, repo: repo, done: 'Up to date', onOutcome: onOutcome);
           })
-        : GitOutcome(e.message, isError: true, action: 'Details', onAction: () {
+        : GitOutcome(
+            refused ? 'The remote refused your sign-in. Check that this account (or SSH key) has access.' : e.message,
+            isError: true, action: 'Details', onAction: () {
             if (context.mounted) showGitDetails(context, e.detail);
           }));
     return false;

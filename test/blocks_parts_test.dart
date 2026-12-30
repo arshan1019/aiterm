@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/material.dart' show TextSpan;
+import 'package:aiterm/app/theme.dart';
 import 'package:aiterm/shared/line_diff.dart';
 import 'package:aiterm/shared/markdown_view.dart';
 
@@ -46,5 +48,24 @@ void main() {
       final b = parseMarkdown('Here:\n```\nnpm test');
       expect((b.last as MdCode).code, 'npm test');
     });
+  });
+
+  test('tables and rules are blocks of their own', () {
+    final blocks = parseMarkdown('Compare:\n| Option | Cost |\n|---|:-:|\n| `a` | 1 \\| 2 |\n| b |\n\n---\nDone');
+    expect(blocks, hasLength(4));
+    final table = blocks[1] as MdTable;
+    expect(table.header, ['Option', 'Cost']);
+    expect(table.rows, [['`a`', '1 | 2'], ['b', '']]);
+    expect(blocks[2], isA<MdRule>());
+    // Bars in prose aren't a table.
+    expect(parseMarkdown('a | b\nc').single, isA<MdParagraph>());
+  });
+
+  test('links show their text; code inside bold is code', () {
+    final c = buildTheme(dark: true).extension<AppColors>()!;
+    String text(String source) => TextSpan(children: markdownSpans(source, c)).toPlainText();
+    expect(text('See [the docs](https://example.com/a_(b)) and [app.dart](lib/app.dart).'), 'See the docs and app.dart.');
+    expect(text('**`Forecast.days`** is *5*'), 'Forecast.days is 5');
+    expect(text('list[0](x) stays'), 'list0 stays');
   });
 }

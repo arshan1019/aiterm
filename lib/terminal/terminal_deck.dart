@@ -106,12 +106,13 @@ class _TerminalDeckState extends State<TerminalDeck> {
       context,
       title: session.title,
       actions: [
+        if (session.cwd case final cwd? when !_services.linux.usesAndroidShell)
+          SheetAction(AppIcons.branch, 'Git changes', () => _gitHere(cwd)),
         SheetAction(AppIcons.pushPin, session.pinned ? 'Unpin' : 'Pin', () => tabs.togglePin(session)),
         SheetAction(AppIcons.rename, 'Rename', () => _rename(session)),
-        if (session.cwd case final cwd? when !_services.linux.usesAndroidShell)
-          SheetAction(AppIcons.branch, 'Git changes here', () => _gitHere(cwd)),
+        if (hasOthers || !session.pinned) null,
         if (hasOthers) SheetAction(AppIcons.tabClose, 'Close other tabs', () => tabs.closeOthers(session)),
-        if (!session.pinned) SheetAction(AppIcons.close, 'Close', () => tabs.close(session), danger: true),
+        if (!session.pinned) SheetAction(AppIcons.close, 'Close', () => tabs.close(session)),
       ],
     );
   }

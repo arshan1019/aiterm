@@ -276,6 +276,8 @@ What each round of research taught us, where it came from, and what it changed i
 | Sheets should be one level, closable and readable | NN/g bottom sheets; One UI | One `AppSheet` frame: title, visible Close, a 640 dp cap, lifts above the keyboard |
 | Text must survive 200% scaling | One UI typography; Apple HIG accessibility | Widget tests lay out the main screens at 200%, and found four real overflows |
 | Visible first, gestures second | NN/g; your rule | Every long-press has a visible twin (⋮ menus) |
+| One kind of menu | Consistency | Every ⋮ and long-press opens the same bottom sheet, titled with what it acts on. Order: open or go somewhere, change it, then after a divider close, remove or delete it. Red only for what can't be undone |
+| Back closes the nearest thing first | Android convention | A sheet, then a text selection, then the screen |
 
 ### Feedback: errors, loading and motion
 

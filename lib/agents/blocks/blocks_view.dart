@@ -3,12 +3,15 @@ import 'package:flutter/services.dart';
 import 'package:flutter_thinking_orbs/flutter_thinking_orbs.dart';
 
 import '../../app/icons.dart';
+import '../../app/navigation.dart';
 import '../../app/services.dart';
 import '../../app/theme.dart';
 import '../../platform/haptics.dart';
 import '../../shared/action_sheet.dart';
 import '../../shared/line_diff.dart';
 import '../../shared/markdown_view.dart';
+import '../../shared/more_button.dart';
+import '../../shared/scrolling_tabs.dart';
 import '../../shared/sheet.dart';
 import '../acp/agent_chat.dart';
 import '../acp/attachments.dart';
@@ -88,6 +91,10 @@ class BlocksView extends StatelessWidget {
                     ),
                   ),
                 ),
+                // Its conversation stays above; one that never started says
+                // so in its place.
+                if (chat.state == ChatState.failed && chat.entries.isNotEmpty)
+                  _StoppedCard(chat: chat, onTerminal: () => onTerminal(chat)),
                 Offstage(
                   offstage: answering,
                   child: ConstrainedBox(
@@ -140,7 +147,7 @@ class BlocksView extends StatelessWidget {
             Text('Sign in to ${chat.name}', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 20),
             FilledButton(onPressed: () => onTerminal(chat), child: const Text('Sign in')),
-            TextButton(onPressed: chat.start, child: const Text('Try again')),
+            TextButton(onPressed: chat.start, child: const Text('Retry')),
           ],
         );
       case ChatState.failed when chat.entries.isEmpty:
@@ -160,13 +167,72 @@ class BlocksView extends StatelessWidget {
               ),
             ],
             const SizedBox(height: 20),
-            FilledButton(onPressed: chat.start, child: const Text('Try again')),
+            FilledButton(onPressed: chat.start, child: const Text('Retry')),
             TextButton(onPressed: () => onTerminal(chat), child: const Text('Open in terminal')),
           ],
         );
       default:
         return _Entries(key: ObjectKey(chat), chat: chat);
     }
+  }
+}
+
+/// The agent stopped mid-chat: why, and a way back to the conversation.
+class _StoppedCard extends StatelessWidget {
+  const _StoppedCard({required this.chat, required this.onTerminal});
+  final AgentChat chat;
+  final VoidCallback onTerminal;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      child: Material(
+        color: c.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Radii.large),
+          side: BorderSide(color: c.danger, width: 1.5),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 8, 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(AppIcons.error, fill: 1, size: 18, color: c.danger),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text('${chat.name} stopped', style: Theme.of(context).textTheme.titleSmall)),
+                ],
+              ),
+              if (chat.detail case final d?)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6, right: 6),
+                  child: Text(
+                    d,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: codeStyle(c.textMuted, size: 12),
+                  ),
+                ),
+              Wrap(
+                alignment: WrapAlignment.end,
+                children: [
+                  TextButton(
+                    style: TextButton.styleFrom(foregroundColor: c.textMuted),
+                    onPressed: onTerminal,
+                    child: const Text('Open in terminal'),
+                  ),
+                  TextButton(onPressed: chat.start, child: const Text('Retry')),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -209,8 +275,8 @@ class _ChatTabs extends StatelessWidget {
       context,
       title: of.name,
       actions: [
-        SheetAction(AppIcons.refresh, 'Clear chat', of.restart),
         SheetAction(AppIcons.terminal, 'Open in terminal', () => onTerminal(of)),
+        SheetAction(AppIcons.refresh, 'Clear chat', of.restart),
         null,
         SheetAction(AppIcons.close, 'Close', () => onClose(of)),
       ],
@@ -228,21 +294,22 @@ class _ChatTabs extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.fromLTRB(6, 5, 0, 5),
-              children: [
+            child: ScrollingTabs(
+              active: chat,
+              tabs: [
                 for (final other in chats)
-                  _ChatTab(
-                    key: ObjectKey(other),
-                    chat: other,
-                    active: other == chat,
-                    onTap: () => other == chat ? _menu(context, other) : onSelect(other),
-                    onLongPress: () {
-                      Haptics.longPress();
-                      _menu(context, other);
-                    },
-                    onClose: () => onClose(other),
+                  (
+                    other,
+                    _ChatTab(
+                      chat: other,
+                      active: other == chat,
+                      onTap: () => other == chat ? _menu(context, other) : onSelect(other),
+                      onLongPress: () {
+                        Haptics.longPress();
+                        _menu(context, other);
+                      },
+                      onClose: () => onClose(other),
+                    ),
                   ),
               ],
             ),
@@ -259,7 +326,7 @@ class _ChatTabs extends StatelessWidget {
           SizedBox(
             width: 42,
             child: IconButton(
-              tooltip: 'New',
+              tooltip: 'New tab',
               iconSize: 20,
               icon: Icon(AppIcons.add, color: c.textMuted),
               onPressed: onNew,
@@ -273,7 +340,6 @@ class _ChatTabs extends StatelessWidget {
 
 class _ChatTab extends StatelessWidget {
   const _ChatTab({
-    super.key,
     required this.chat,
     required this.active,
     required this.onTap,
@@ -490,6 +556,7 @@ class _EntriesState extends State<_Entries> {
   @override
   void initState() {
     super.initState();
+    _nav.closers.add(_closeSelection);
     _scroll.addListener(() {
       final away = _scroll.hasClients && _scroll.position.pixels > 320;
       if (away != _away) setState(() => _away = away);
@@ -498,8 +565,27 @@ class _EntriesState extends State<_Entries> {
 
   @override
   void dispose() {
+    _nav.closers.remove(_closeSelection);
     _scroll.dispose();
     super.dispose();
+  }
+
+  late final _nav = context.services.navigation;
+  final _selection = GlobalKey<SelectionAreaState>();
+  var _selected = false;
+
+  /// Back closes the selection and its toolbar before it leaves the chat.
+  bool _closeSelection() {
+    final s = context.services;
+    final showing = _nav.shownProject?.path == widget.chat.cwd &&
+        _nav.workspaceTab == WorkspaceTab.agent &&
+        s.shownSession == null;
+    if (!_selected || !showing) return false;
+    _selected = false;
+    _selection.currentState?.selectableRegion
+      ?..hideToolbar()
+      ..clearSelection();
+    return true;
   }
 
   void _latest() {
@@ -532,6 +618,7 @@ class _EntriesState extends State<_Entries> {
     ];
     final working = chat.busy && chat.asks.isEmpty;
     if (shown.isEmpty && !working) {
+      _away = false; // the list starts over at the latest
       return Center(child: Icon(AppIcons.agent, size: 40, color: context.colors.border));
     }
     // The working row stays in the list and folds away, so the end of a
@@ -543,6 +630,8 @@ class _EntriesState extends State<_Entries> {
         NotificationListener<ScrollNotification>(
           onNotification: _onScroll,
           child: SelectionArea(
+            key: _selection,
+            onSelectionChanged: (s) => _selected = s?.plainText.isNotEmpty ?? false,
             child: CustomScrollView(
               controller: _scroll,
               reverse: true,
@@ -681,7 +770,7 @@ class _UserBlock extends StatelessWidget {
 
 /// A block: a tappable header that expands to its body.
 class _Block extends StatefulWidget {
-  const _Block({required this.entry, required this.header, this.body, this.expanded = false, this.onLongPress});
+  const _Block({required this.entry, required this.header, this.body, this.expanded = false, this.onMenu});
 
   /// Holds whether it's open (see [ChatEntry.open]).
   final ChatEntry entry;
@@ -690,7 +779,10 @@ class _Block extends StatefulWidget {
 
   /// Open until the user says otherwise.
   final bool expanded;
-  final VoidCallback? onLongPress;
+
+  /// Its menu: ⋮ while open (or when there's nothing to open), or a long
+  /// press any time.
+  final VoidCallback? onMenu;
 
   @override
   State<_Block> createState() => _BlockState();
@@ -717,19 +809,20 @@ class _BlockState extends State<_Block> {
                     Haptics.tick();
                     setState(() => widget.entry.open = !_open);
                   },
-            onLongPress: widget.onLongPress == null
+            onLongPress: widget.onMenu == null
                 ? null
                 : () {
                     Haptics.longPress();
-                    widget.onLongPress!();
+                    widget.onMenu!();
                   },
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 48),
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                padding: const EdgeInsets.only(left: 12, right: 8),
                 child: Row(
                   children: [
-                    Expanded(child: widget.header),
+                    Expanded(child: Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: widget.header)),
+                    if (widget.onMenu case final menu? when _open || body == null) MoreButton(onPressed: menu),
                     if (body != null) Icon(_open ? AppIcons.expandLess : AppIcons.expandMore, color: c.textMuted),
                   ],
                 ),
@@ -825,7 +918,8 @@ class _ToolBlock extends StatelessWidget {
     return _Block(
       entry: entry,
       expanded: entry.status == ToolStatus.failed,
-      onLongPress: () => _actions(context),
+      // Nothing to copy, no menu.
+      onMenu: entry.command == null && texts.isEmpty && entry.paths.isEmpty ? null : () => _actions(context),
       header: Row(
         children: [
           _StatusGlyph(entry.status),
@@ -880,10 +974,16 @@ class _DiffBox extends StatelessWidget {
         const SizedBox(height: 6),
         ClipRRect(
           borderRadius: BorderRadius.circular(Radii.small),
-          child: SingleChildScrollView(
+          // Rows as wide as the box (or the longest line), so the colors
+          // make one block rather than following each line's end.
+          child: LayoutBuilder(
+            builder: (context, box) => SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minWidth: box.maxWidth),
+              child: IntrinsicWidth(
+                child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 for (final l in shown)
                   l == null
@@ -921,6 +1021,9 @@ class _DiffBox extends StatelessWidget {
                   ),
               ],
             ),
+              ),
+            ),
+          ),
           ),
         ),
       ],
@@ -1397,10 +1500,14 @@ class _ComposerState extends State<_Composer> {
   /// Everything in the message box but the lines of text.
   static const _controlsHeight = 92.0;
 
-  final _text = TextEditingController();
+  /// Two rows of attachments; more scroll.
+  static const _filesHeight = 134.0;
+
+  // The draft lives in the chat: this box goes when another chat shows.
+  late final _text = TextEditingController(text: widget.chat.draft);
   final _focus = FocusNode();
   bool get _focused => _focus.hasFocus;
-  final _files = <ChatAttachment>[];
+  late final _files = [...widget.chat.draftFiles];
   var _picking = false;
 
   Future<void> _attach() async {
@@ -1410,6 +1517,7 @@ class _ComposerState extends State<_Composer> {
       if (mounted && picked.isNotEmpty) {
         Haptics.tick();
         setState(() => _files.addAll(picked));
+        widget.chat.draftFiles = [..._files];
       }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Couldn\'t attach: $e')));
@@ -1421,7 +1529,10 @@ class _ComposerState extends State<_Composer> {
   @override
   void initState() {
     super.initState();
-    _text.addListener(() => setState(() {}));
+    _text.addListener(() {
+      widget.chat.draft = _text.text;
+      setState(() {});
+    });
     _focus.addListener(() => setState(() {}));
   }
 
@@ -1439,6 +1550,7 @@ class _ComposerState extends State<_Composer> {
     final files = [..._files];
     _text.clear();
     setState(_files.clear);
+    widget.chat.draftFiles = const [];
     widget.chat.send(text, attachments: files);
   }
 
@@ -1454,7 +1566,9 @@ class _ComposerState extends State<_Composer> {
     final textStyle = Theme.of(context).textTheme.bodyLarge!;
     final line = MediaQuery.textScalerOf(context).scale(textStyle.fontSize! * (textStyle.height ?? 1.2));
     // As many lines as fit beside the controls and padding.
-    final maxLines = ((widget.room - _controlsHeight) / line).floor().clamp(1, 6);
+    final free = widget.room - _controlsHeight;
+    final filesRoom = _files.isEmpty ? 0.0 : (free - line - 10).clamp(0.0, _filesHeight);
+    final maxLines = ((free - filesRoom) / line).floor().clamp(1, 6);
     final matches = typed.startsWith('/') && !typed.contains(' ')
         ? [
             for (final cmd in chat.commands)
@@ -1521,15 +1635,24 @@ class _ComposerState extends State<_Composer> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (_files.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
-                        child: Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            for (final f in _files)
-                              _AttachmentChip(attachment: f, onRemove: () => setState(() => _files.remove(f))),
-                          ],
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxHeight: filesRoom),
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final f in _files)
+                                _AttachmentChip(
+                                  attachment: f,
+                                  onRemove: () {
+                                    setState(() => _files.remove(f));
+                                    widget.chat.draftFiles = [..._files];
+                                  },
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                     // The text gets the full width; the controls sit in

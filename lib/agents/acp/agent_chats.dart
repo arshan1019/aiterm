@@ -121,16 +121,26 @@ class AgentChats extends ChangeNotifier implements ChatSessions {
     return chat;
   }
 
-  final _seen = <AgentChat, (ChatState, int)>{};
+  /// An agent stopped working in a folder (its turn ended, or it waits for
+  /// the user): its files may have changed.
+  void Function(String cwd)? onWorked;
+
+  final _seen = <AgentChat, (ChatState, int, int)>{};
   final _listeners = <AgentChat, VoidCallback>{};
 
   /// Passes on only what the workspace shows (state, waiting for the user),
   /// not every streamed chunk; the chat's own view listens to the chat.
   AgentChat _watch(AgentChat chat) {
     void listener() {
-      final now = (chat.state, chat.asks.length);
-      if (_seen[chat] == now) return;
+      final now = (chat.state, chat.asks.length, chat.turns);
+      final before = _seen[chat];
+      if (before == now) return;
       _seen[chat] = now;
+      final (state, asks, turns) = now;
+      final stopped = before != null && before.$1 == ChatState.working && state == ChatState.failed;
+      if (stopped || asks > (before?.$2 ?? 0) || turns > (before?.$3 ?? 0)) {
+        onWorked?.call(chat.cwd);
+      }
       notifyListeners();
     }
 
@@ -167,6 +177,17 @@ class AgentChats extends ChangeNotifier implements ChatSessions {
     }
     _save();
     notifyListeners();
+  }
+
+  /// Ends the chats in [cwd] and forgets them (the folder is going away).
+  void forget(String cwd) {
+    for (final chat in inProject(cwd)) {
+      close(chat);
+    }
+    _sessions.removeWhere((key, _) => key.endsWith('\n$cwd'));
+    _agents.remove(cwd);
+    _views.remove(cwd);
+    _save();
   }
 
   /// [agent]'s past chats in [cwd], newest first (ACP `session/list`);

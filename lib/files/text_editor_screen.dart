@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../shared/form.dart';
 import '../app/theme.dart';
 import 'file_system_service.dart';
+import 'unreadable_file.dart';
 import '../app/icons.dart';
 
 /// A plain text editor for one file. Asks before discarding unsaved edits.
@@ -19,6 +20,7 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
   final _text = TextEditingController();
   final _dirty = ValueNotifier(false);
   bool _loading = true;
+  bool _unreadable = false;
   String _saved = '';
 
   @override
@@ -39,10 +41,12 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
     try {
       _saved = await widget.fs.readText(widget.entry.path);
     } catch (_) {
-      _saved = '';
+      if (mounted) setState(() => _unreadable = true);
+      return;
     }
+    if (!mounted) return;
     _text.text = _saved;
-    if (mounted) setState(() => _loading = false);
+    setState(() => _loading = false);
   }
 
   Future<void> _save() async {
@@ -92,7 +96,9 @@ class _TextEditorScreenState extends State<TextEditorScreen> {
       ),
       child: AnimatedSwitcher(
         duration: Motion.standard,
-        child: _loading
+        child: _unreadable
+            ? UnreadableFile(widget.entry.name)
+            : _loading
             ? const SizedBox.expand(key: ValueKey('loading'))
             : Padding(
                 key: const ValueKey('text'),

@@ -65,7 +65,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
     try {
       await AndroidEnv.openUrl('$_url');
     } on PlatformException catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message ?? 'Could not open')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message ?? 'Couldn\'t open the browser')));
     }
   }
 
